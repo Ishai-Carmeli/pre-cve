@@ -6,7 +6,7 @@ run_osv_pipeline.py - the whole process in one command:
     2. build_dataset_osv.py   fetch the fix commits + ordinary ones -> <workdir>/dataset_osv.jsonl
     3. train_model.py         cross-validate + train                -> <workdir>/model_osv.joblib
 
-    python run_osv_pipeline.py                       # everything, into ./osv_run
+    python run_osv_pipeline.py                       # everything, into research/osv_run
     python run_osv_pipeline.py --max-repos 50        # a small trial run first
     python run_osv_pipeline.py --no-train            # stop after the dataset
 
@@ -23,6 +23,8 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# research/osv_run, regardless of the folder the command is run from
+DEFAULT_WORKDIR = os.path.join(os.path.dirname(HERE), "osv_run")
 
 
 def run(script, *args):
@@ -38,7 +40,8 @@ def run(script, *args):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--workdir", default="osv_run", help="folder for all outputs (default osv_run)")
+    ap.add_argument("--workdir", default=DEFAULT_WORKDIR,
+                    help="folder for all outputs (default: research/osv_run, next to the code folder)")
     ap.add_argument("--max-repos", type=int, default=0, help="0 = all repos; use e.g. 50 for a trial run")
     ap.add_argument("--threads", type=int, default=8)
     ap.add_argument("--depth", type=int, default=120)

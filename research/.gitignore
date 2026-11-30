@@ -1,6 +1,7 @@
 .venv
 __pycache__
 osv_data
+osv_run/
 
 *.json
 *.jsonl*
