@@ -43,4 +43,7 @@ doc docs example examples change changes changelog news license readme
 
 
 - record: skips huge files instead of saving the diff.
+
 - record: saves only at most 15 files with the most change in a commit.
+
+- Currently, the code doesn't priorities download commits tags as fix_ref
