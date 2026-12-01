@@ -39,12 +39,14 @@ import os
 import random
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 from collections import Counter
+from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 
 try:
@@ -278,6 +280,17 @@ def record(cwd: str, sha: str, label: int, repo: str, info: FixInfo | None = Non
 
 
 # --------------------------------------------------------------------------- one repo
+def _force_remove(func: Callable[[str], object], path: str, exc: BaseException) -> None:
+    """shutil.rmtree error handler. git makes its object files read-only and Windows refuses to delete
+    those, so clear the read-only flag and try again. A path that still fails is left behind; work_repo
+    counts the folder as "tmp_not_removed"."""
+    try:
+        os.chmod(path, stat.S_IWRITE)
+        func(path)
+    except OSError:
+        pass
+
+
 def work_repo(repo: str, shas: RepoFixes, neg_per_pos: int, out_path: str, done_path: str,
               depth: int) -> RepoResult:
     """Fetch one repo's fix commits (label 1) + random earlier commits (label 0); append to out_path."""
@@ -349,7 +362,10 @@ def work_repo(repo: str, shas: RepoFixes, neg_per_pos: int, out_path: str, done_
             with open(done_path, "a", encoding="utf-8") as fh:
                 fh.write(repo + "\n")
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        shutil.rmtree(tmp, onexc=_force_remove)
+        # still there = something could not be deleted even after clearing read-only (e.g. a locked file)
+        if os.path.exists(tmp):
+            got["tmp_not_removed"] += 1
     return repo, got
 
 
@@ -455,6 +471,7 @@ def main() -> None:
     print(f"      fix commits that could not be fetched: {total['fix_fetch_failed']}, "
           f"unusable (no code files/merge): {total['fix_unusable']}, "
           f"repos gone/private: {total['repo_unavailable']}, crashed: {total['repo_crashed']}")
+    print(f"      temp folders that could not be deleted: {total['tmp_not_removed']} (in {tempfile.gettempdir()})")
     print(f"next: python train_model.py --data {a.out} --cache features_osv.pkl --out model_osv.joblib")
 
 

@@ -32,7 +32,7 @@ Each row is one commit: the message, the before/after code of up to 15 changed c
 
 ## Run
 
-**Python 3.13** (developed with 3.13.3; 3.11 is the minimum, since `dataset_types.py` uses `typing.NotRequired`). `git` must be installed.
+**Python 3.13**. `git` must be installed.
 
 From `research/code/`:
 
