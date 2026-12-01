@@ -25,11 +25,14 @@ How it works
      "ordinary" = unverified, exactly as in the original pipeline), and append them to the output.
   Safe to stop (Ctrl-C) and run again: finished repos are remembered in <out>.done and skipped.
 
-Run it from the project folder (it imports the file filters from commit_analyzer.py, so training and
-use filter exactly the same files):
+Keep it next to commit_analyzer.py (it imports the file filters from there, so training and use filter
+exactly the same files). Inputs and outputs are in research/osv_run/, the same folder run_osv_pipeline.py
+uses, wherever the command is run from; --workdir picks another folder:
 
-    python build_dataset_osv.py --osv-dir osv_data/PyPI --out dataset_osv.jsonl
-    python build_dataset_osv.py --osv-dir osv_data/PyPI --dry-run        # statistics only, no git
+    python build_dataset_osv.py                         # full run
+    python build_dataset_osv.py --log --dump-fixes      # + log file and fix list (as run_osv_pipeline.py)
+    python build_dataset_osv.py --dry-run               # statistics only, no git
+    python build_dataset_osv.py --workdir ../trial_run  # everything in another folder
 """
 from __future__ import annotations
 
@@ -52,8 +55,8 @@ from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 try:
     from commit_analyzer import CODE_EXT, _DOC_RE, _TEST_RE, _VENDOR_RE
 except ImportError as e:                                             # pragma: no cover
-    sys.exit(f"cannot import commit_analyzer ({e}).\nPut this file in the project folder (next to "
-             f"commit_analyzer.py) and run it from there; install requirements.txt first.")
+    sys.exit(f"cannot import commit_analyzer ({e}).\nKeep this file next to commit_analyzer.py "
+             f"and install requirements.txt first.")
 
 from dataset_types import (DatasetRow, Evidence, EvidenceCounts, FileChange, FixInfo, FixLink, Fixes, MalStats,
                            OsvRecord, OsvStats, RepoFixes, RepoResult, RepoStats)
@@ -63,6 +66,9 @@ ENV = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="true")   # never wa
 MAX_FILE = 120_000          # skip files bigger than this many characters
 MAX_FILES = 15              # keep at most this many files (largest change first) per commit
 LOCK = threading.Lock()
+# research/osv_run: default folder for all inputs and outputs (the same as run_osv_pipeline.py). Found from
+# this file's location, so it does not depend on the folder the command is run from
+DEFAULT_WORKDIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "osv_run")
 
 _REPO_URL = re.compile(r"https?://(?:www\.)?github\.com/([\w.-]+/[\w.-]+?)(?:\.git)?/?$")
 _COMMIT_URL = re.compile(r"https?://(?:www\.)?github\.com/([\w.-]+/[\w.-]+?)(?:\.git)?/"
@@ -372,8 +378,11 @@ def work_repo(repo: str, shas: RepoFixes, neg_per_pos: int, out_path: str, done_
 # --------------------------------------------------------------------------- main
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--osv-dir", required=True, help="folder with OSV *.json records (download_osv.py output)")
-    ap.add_argument("--out", default="dataset_osv.jsonl")
+    ap.add_argument("--workdir", default=DEFAULT_WORKDIR,
+                    help="folder for all inputs and outputs (default: research/osv_run, as in run_osv_pipeline.py)")
+    ap.add_argument("--osv-dir", default=None,
+                    help="folder with OSV *.json records (default: <workdir>/osv_data/PyPI, from download_osv.py)")
+    ap.add_argument("--out", default=None, help="the dataset (default: <workdir>/dataset_osv.jsonl)")
     ap.add_argument("--max-repos", type=int, default=0, help="0 = all repos (default); otherwise process this many")
     ap.add_argument("--offset", type=int, default=0, help="skip the first N repos (e.g. for a disjoint hold-out set)")
     ap.add_argument("--max-pos-per-repo", type=int, default=12, help="at most N fix commits per repo")
@@ -385,15 +394,27 @@ def main() -> None:
                     help="only trust GIT ranges and FIX-type references (drop generic web links to commits)")
     ap.add_argument("--any-ecosystem", action="store_true", help="do not require the record to be a PyPI package")
     ap.add_argument("--seed", type=int, default=1, help="seed of the repo shuffle")
-    ap.add_argument("--dump-fixes", default=None, help="also write {repo: {sha: id}} as json (old --fixes-json format)")
-    ap.add_argument("--dry-run", action="store_true", help="print statistics and stop (no git, no output file)")
-    ap.add_argument("--no-log", action="store_true",
-                    help="do not copy the printed output to a log file (default: <out without .jsonl>.log, "
-                         "overwritten on every run)")
+    ap.add_argument("--dump-fixes", nargs="?", const="", default=None, metavar="PATH",
+                    help="also write every fix commit found, as {repo: {sha: id}} json; without PATH: "
+                         "<workdir>/fixes_osv.json (overwritten on every run)")
+    ap.add_argument("--dry-run", action="store_true", help="print statistics and stop (no git, no dataset)")
+    ap.add_argument("--log", nargs="?", const="", default=None, metavar="PATH",
+                    help="also copy the printed output to a log file; without PATH: <out without .jsonl>.log "
+                         "(overwritten on every run)")
     a = ap.parse_args()
+    # paths not given on the command line go into the work folder
+    a.osv_dir = a.osv_dir or os.path.join(a.workdir, "osv_data", "PyPI")
+    a.out = a.out or os.path.join(a.workdir, "dataset_osv.jsonl")
+    # "" = the flag was given without a path -> use the default name
+    if a.dump_fixes == "":
+        a.dump_fixes = os.path.join(a.workdir, "fixes_osv.json")
+    if a.log == "":
+        a.log = os.path.splitext(a.out)[0] + ".log"
+    # the dataset (and the log / fix list, if asked for) are written there, so the folder must exist
+    os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
 
-    if not a.no_log:
-        start_logging(os.path.splitext(a.out)[0] + ".log")
+    if a.log:
+        start_logging(a.log)
 
     if not os.path.isdir(a.osv_dir):
         sys.exit(f"{a.osv_dir} is not a folder - run download_osv.py first")
@@ -472,7 +493,10 @@ def main() -> None:
           f"unusable (no code files/merge): {total['fix_unusable']}, "
           f"repos gone/private: {total['repo_unavailable']}, crashed: {total['repo_crashed']}")
     print(f"      temp folders that could not be deleted: {total['tmp_not_removed']} (in {tempfile.gettempdir()})")
-    print(f"next: python train_model.py --data {a.out} --cache features_osv.pkl --out model_osv.joblib")
+    # cache and model next to the dataset (run_osv_pipeline.py passes --out but not --workdir)
+    data_dir = os.path.dirname(os.path.abspath(a.out))
+    print(f"next: python train_model.py --data {a.out} --cache {os.path.join(data_dir, 'features_osv.pkl')} "
+          f"--out {os.path.join(data_dir, 'model_osv.joblib')}")
 
 
 if __name__ == "__main__":

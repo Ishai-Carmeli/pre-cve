@@ -1,0 +1,126 @@
+# Running PreCVE
+
+How to set up the environment, build the dataset from the [OSV](https://osv.dev) database and train the model. For what has been achieved so far, see the [main README](../README.md).
+
+| File / folder | What it does |
+|---|---|
+| `code/run_osv_pipeline.py` | **Entry point.** Runs the three steps below in order |
+| `code/download_osv.py` | Step 1: downloads OSV's `PyPI/all.zip` and extracts it to JSON files (one record per file) |
+| `code/build_dataset_osv.py` | Step 2: reads the OSV records, fetches the code from GitHub and builds `dataset_osv.jsonl` |
+| `code/train_model.py` | Step 3: cross-validation and training; writes `model_osv.joblib` |
+| `osv_run/` | All data and outputs, kept apart from the code (not in git) |
+
+`run_osv_pipeline.py` only launches the other three scripts with the right paths and flags. Each of them can also be run on its own (see "Running step by step"); both ways produce the same files in `osv_run/`.
+
+## Setup (once)
+- **Python 3.13** and `git`.
+- Network access to `storage.googleapis.com` and `github.com`.
+
+From `research/code/`:
+```
+py -3.13 -m venv .venv
+.venv\Scripts\activate
+python -m pip install -r requirements-lock.txt
+```
+Use `python -m pip`, not `pip`: on Windows with Smart App Control, the `pip.exe` inside the venv can be blocked. `requirements-lock.txt` pins the exact versions we use; `requirements.txt` lists the direct dependencies.
+
+Keep the scripts together in `research/code/`: `build_dataset_osv.py` imports the file filters from `commit_analyzer.py`, so training and usage filter exactly the same files.
+
+## Running
+From `research/code/`:
+```
+# a small trial first (minutes)
+python run_osv_pipeline.py --max-repos 50
+
+# everything (hours; can be stopped and resumed)
+python run_osv_pipeline.py
+
+# stop after the dataset, no training
+python run_osv_pipeline.py --no-train
+```
+Recommended order: a small trial first, then `--no-train` to inspect the dataset, and only then the full run with training.
+
+Without `--no-train`, training starts after the dataset is built and the run ends with `all done` and the dataset and model paths. With `--no-train` it prints `dataset ready: ...` and stops.
+
+### Outputs (in `research/osv_run/`, wherever you run the command from; change it with `--workdir`)
+- `osv_data/PyPI/*.json` OSV records
+- `dataset_osv.jsonl` the dataset
+- `dataset_osv.jsonl.done` repos that are finished (used to resume)
+- `dataset_osv.log` everything step 2 printed (overwritten on every run)
+- `fixes_osv.json` every fix commit found in OSV (`{repo: {sha: id}}`), before the `--max-pos-per-repo` cut (overwritten on every run)
+- `features_osv.pkl` feature cache
+- `model_osv.joblib` **the new model**
+
+### All flags of `run_osv_pipeline.py`
+| Flag | Default | Meaning |
+|---|---|---|
+| `--workdir` | `research/osv_run` | folder for all outputs |
+| `--max-repos N` | 0 (all) | process only N repos, for a small trial |
+| `--threads` | 8 | repos processed in parallel |
+| `--depth` | 120 | how much history is fetched around the first fix |
+| `--max-pos-per-repo` | 12 | maximum fix commits per repo |
+| `--strict` | off | reliable links only (`git_range` and `fix_ref`), no `web_ref` |
+| `--refresh` | off | download OSV again (it is updated daily) |
+| `--zip FILE` | none | use a zip you downloaded by hand |
+| `--no-train` | off | stop after building the dataset |
+
+### Stopping and resuming
+You can stop (Ctrl-C) and run the same command again:
+- Step 1 is skipped when the records already exist (`--refresh` forces a new download).
+- Step 2 continues where it stopped: finished repos are recorded in `dataset_osv.jsonl.done`.
+- Step 3 checks whether the dataset is newer than the feature cache. If so, it deletes `features_osv.pkl` and prints `dataset changed since the last run -> features will be recomputed`.
+
+## Running step by step (for full control)
+These commands do the same as `run_osv_pipeline.py` and use the same `research/osv_run/` folder by default. Run them from `research/code/`; `../osv_run` is `research/osv_run`:
+```
+# Step 1: download. Creates ../osv_run/osv_data/PyPI/ with the records (another folder: --workdir)
+python download_osv.py
+
+# Step 2: dataset. Reads and writes ../osv_run/ by default (another folder: --workdir)
+# statistics only, no git
+python build_dataset_osv.py --dry-run
+# the full run, with a log file and the fix list
+python build_dataset_osv.py --log --dump-fixes
+
+# Step 3: training. Reads ../osv_run/dataset_osv.jsonl, writes features_osv.pkl and model_osv.joblib next to it
+python train_model.py
+```
+Step 1 must run first: step 2 reads the records it downloads.
+
+`--log` and `--dump-fixes` are off unless you give them; the pipeline always passes both. Without a path they write `dataset_osv.log` and `fixes_osv.json` in the work folder; `--log my.log` / `--dump-fixes my.json` choose another file (a relative path is relative to the folder you run from, not the work folder).
+
+The other flags (`--threads`, `--depth`, `--max-pos-per-repo`, `--max-repos`, `--strict`) are added to step 2 exactly as in the pipeline.
+
+**Important:** `train_model.py` loads an existing cache without checking whether the dataset changed. In a manual run, if you rebuilt the dataset, first delete `../osv_run/features_osv.pkl` or give `--cache` a new name. `run_osv_pipeline.py` does this for you.
+
+Flags available only when running `build_dataset_osv.py` directly (the pipeline does not pass them): `--workdir`, `--neg-per-pos` (default 2), `--offset N` (skip the first N repos, e.g. for a separate hold-out set), `--dry-run`, `--skip`, `--seed`, `--any-ecosystem`.
+
+## If the download fails
+Open `https://osv-vulnerabilities.storage.googleapis.com/PyPI/all.zip` in a browser, save the file and run:
+`python run_osv_pipeline.py --zip all.zip`
+
+## Cleaning up after old runs (Windows)
+Before commit d35cdec, every repo's temporary git folder stayed in `%TEMP%` (about 22 MB per repo per run, ~98 GB after a few full runs). If you ran `build_dataset_osv.py` before that commit, delete them once, while no build is running:
+```powershell
+Get-ChildItem $env:TEMP -Directory -Filter 'osv_ds_*' | Remove-Item -Recurse -Force
+```
+Since the fix, the end of every run prints `temp folders that could not be deleted: N`, which should be 0.
+
+## How the dataset is built (step 2)
+1. Read every OSV record of PyPI that was not withdrawn (`withdrawn`).
+2. Fix commits are taken from three places and stored in the `evidence` field:
+   - `git_range`: a GIT range with `fixed` (most reliable)
+   - `fix_ref`: a link of type FIX that points to a commit
+   - `web_ref`: any other link to a commit (noisier; `--strict` leaves these out)
+3. The same commit appearing in several records (PYSEC + GHSA and others) becomes a single record.
+4. For each repo: fetch only the needed commits, extract the code before and after (label 1), plus 2 random commits per fix from the history before the first fix (label 0, **unverified**).
+5. You can stop (Ctrl-C) and run again, as described above.
+
+New fields in every record (training ignores them): `published` (first publication date), `commit_date`, `vulns`, `evidence`. `published` minus `commit_date` is the fix's lead time.
+
+## Limitations to be aware of
+- The "ordinary" commits are not verified, and some of them may be silent fixes.
+- A record without a commit link cannot be used, and a link with a short sha that cannot be completed is dropped (statistics are printed at the start of the run).
+- Repos that were deleted or became private are skipped. Results change slightly between runs because OSV and GitHub change.
+- If you change dataset parameters (for example `--strict` or `--depth`) on an existing folder, the old dataset and the `.done` file stay. To start from scratch, use a new `--workdir`.
+- Training never touches `research/code/model.joblib`, the model `commit_analyzer.py` loads (the path is fixed in the code). To use a new model there, copy `osv_run/model_osv.joblib` to that name, keeping a backup of any existing one.

@@ -3,7 +3,8 @@
 download_osv.py - download the public OSV vulnerability database for one ecosystem (default: PyPI)
 and unpack it into plain JSON files, one file per vulnerability.
 
-    python download_osv.py                      # -> osv_data/PyPI/*.json
+    python download_osv.py                      # -> research/osv_run/osv_data/PyPI/*.json
+    python download_osv.py --workdir my_run     # -> my_run/osv_data/PyPI/*.json
     python download_osv.py --out-dir my_osv     # -> my_osv/PyPI/*.json
     python download_osv.py --force              # download again (OSV is updated every day)
     python download_osv.py --zip all.zip        # you already downloaded the zip by hand
@@ -26,6 +27,9 @@ import urllib.request
 import zipfile
 
 URL = "https://osv-vulnerabilities.storage.googleapis.com/{eco}/all.zip"
+# research/osv_run: default folder for all inputs and outputs (the same as run_osv_pipeline.py). Found from
+# this file's location, so it does not depend on the folder the command is run from
+DEFAULT_WORKDIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "osv_run")
 
 
 def _mb(n: int) -> str:
@@ -94,12 +98,18 @@ def extract(zip_path: str, out_dir: str) -> int:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--ecosystem", default="PyPI", help="OSV ecosystem name (default PyPI)")
-    ap.add_argument("--out-dir", default="osv_data", help="parent folder (records go to <out-dir>/<ecosystem>/)")
+    ap.add_argument("--workdir", default=DEFAULT_WORKDIR,
+                    help="folder for all inputs and outputs (default: research/osv_run, as in run_osv_pipeline.py)")
+    ap.add_argument("--out-dir", default=None,
+                    help="parent folder; records go to <out-dir>/<ecosystem>/ (default: <workdir>/osv_data, "
+                         "so the records end up in <workdir>/osv_data/PyPI/)")
     ap.add_argument("--url", default=None, help="override the download URL (mirror, or file:///... for tests)")
     ap.add_argument("--zip", default=None, help="use this already-downloaded zip instead of downloading")
     ap.add_argument("--force", action="store_true", help="download and extract again even if records exist")
     ap.add_argument("--keep-zip", action="store_true", help="keep the zip file after extraction")
     a = ap.parse_args()
+    # not given on the command line -> inside the work folder
+    a.out_dir = a.out_dir or os.path.join(a.workdir, "osv_data")
 
     target = os.path.join(a.out_dir, a.ecosystem)
     have = len([f for f in os.listdir(target) if f.endswith(".json")]) if os.path.isdir(target) else 0

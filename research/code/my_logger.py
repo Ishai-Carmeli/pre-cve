@@ -1,7 +1,7 @@
 """
-logger.py - copy everything a script prints into a log file as well.
+my_logger.py - copy everything a script prints into a log file as well.
 
-    from logger import start_logging
+    from my_logger import start_logging
     start_logging("dataset_osv.log")    # from here on, every print() goes to the screen AND to the file
 """
 import sys

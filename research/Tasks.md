@@ -3,10 +3,13 @@
     - Make sure to run this command to clear the stale tmp data:
     Get-ChildItem $env:TEMP -Directory -Filter 'osv_ds_*' | Remove-Item -Recurse -Force
 
-- Fix: running build_dataset seperately creates the same structure as running the pipline. 
+- Done: running build_dataset seperately creates the same structure as running the pipline. 
 - Fix READMEs:
     - The repo readme: general progress
     - The repo in research how to operate the project. 
 - Priorities commits with fixed label
 - Make sure the same commit is not marked as positive and negative
 - Measure how much data is processed in this pipline (how many GB are saved to disk per work repo, and much in total)
+- Fix train_model.py:
+    - `--prior` is ignored by the second results table: `.02` / `.98` are hardcoded (around line 151)
+    - `max(1, os.cpu_count())` crashes if `os.cpu_count()` returns None; use `os.cpu_count() or 1`

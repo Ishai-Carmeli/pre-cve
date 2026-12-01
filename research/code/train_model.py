@@ -1,7 +1,8 @@
 """
 train_model.py - train + honestly evaluate the silent-security-fix classifier.
 
-    python train_model.py --data dataset.jsonl --out model.joblib
+    python train_model.py                     # research/osv_run/dataset_osv.jsonl -> research/osv_run/model_osv.joblib
+    python train_model.py --workdir my_run    # the same file names, in another folder
 
 Evaluation = 5-fold GroupKFold BY REPOSITORY: the model is always tested on projects it
 has never seen (otherwise it would just memorise project-specific vocabulary).
@@ -34,6 +35,9 @@ warnings.filterwarnings("ignore")
 
 
 W_LR = 0.85      # weight of the text model in the final blend (chosen by cross-validation)
+# research/osv_run: default folder for all inputs and outputs (the same as run_osv_pipeline.py). Found from
+# this file's location, so it does not depend on the folder the command is run from
+DEFAULT_WORKDIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "osv_run")
 
 
 def _work(line):
@@ -100,13 +104,20 @@ def report(name, y, s, prior):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--data", default="dataset.jsonl")
-    ap.add_argument("--cache", default="features.pkl")
-    ap.add_argument("--out", default="model.joblib")
+    ap.add_argument("--workdir", default=DEFAULT_WORKDIR,
+                    help="folder for all inputs and outputs (default: research/osv_run, as in run_osv_pipeline.py)")
+    ap.add_argument("--data", default=None, help="the dataset (default: <workdir>/dataset_osv.jsonl)")
+    ap.add_argument("--cache", default=None,
+                    help="feature cache, reused without checking (default: <workdir>/features_osv.pkl)")
+    ap.add_argument("--out", default=None, help="the trained model (default: <workdir>/model_osv.joblib)")
     ap.add_argument("--prior", type=float, default=0.02, help="assumed share of security commits in real traffic")
     ap.add_argument("--families", default=",".join(LEGACY_FAMILIES),
                     help="feature families to train on (base,calls,ast,ctx,path); default = the best measured: base,path")
     a = ap.parse_args()
+    # paths not given on the command line go into the work folder
+    a.data = a.data or os.path.join(a.workdir, "dataset_osv.jsonl")
+    a.cache = a.cache or os.path.join(a.workdir, "features_osv.pkl")
+    a.out = a.out or os.path.join(a.workdir, "model_osv.joblib")
     fams = tuple(a.families.split(","))
 
     d = load(a.data, a.cache)
