@@ -8,6 +8,7 @@ How to set up the environment, build the dataset from the [OSV](https://osv.dev)
 | `code/download_osv.py` | Step 1: downloads OSV's `PyPI/all.zip` and extracts it to JSON files (one record per file) |
 | `code/build_dataset_osv.py` | Step 2: reads the OSV records, fetches the code from GitHub and builds `dataset_osv.jsonl` |
 | `code/train_model.py` | Step 3: cross-validation and training; writes `model_osv.joblib` |
+| `code/check_labels.py` | Checks a built dataset: ordinary rows that are known fixes, and how strong the evidence behind the fix rows is |
 | `osv_run/` | All data and outputs, kept apart from the code (not in git) |
 
 `run_osv_pipeline.py` only launches the other three scripts with the right paths and flags. Each of them can also be run on its own (see "Running step by step"); both ways produce the same files in `osv_run/`.
@@ -50,6 +51,7 @@ Without `--no-train`, training starts after the dataset is built and the run end
 - `fixes_osv.json` every fix commit found in OSV (`{repo: {sha: id}}`), before the `--max-pos-per-repo` cut (overwritten on every run)
 - `features_osv.pkl` feature cache
 - `model_osv.joblib` **the new model**
+- `train_osv.log` everything step 3 printed: the results and thresholds (overwritten on every run)
 
 ### All flags of `run_osv_pipeline.py`
 | Flag | Default | Meaning |
@@ -81,13 +83,16 @@ python download_osv.py
 python build_dataset_osv.py --dry-run
 # the full run, with a log file and the fix list
 python build_dataset_osv.py --log --dump-fixes
+# check the labels of the built dataset (needs fixes_osv.json from --dump-fixes)
+python check_labels.py
 
 # Step 3: training. Reads ../osv_run/dataset_osv.jsonl, writes features_osv.pkl and model_osv.joblib next to it
-python train_model.py
+# (--log: also train_osv.log)
+python train_model.py --log
 ```
 Step 1 must run first: step 2 reads the records it downloads.
 
-`--log` and `--dump-fixes` are off unless you give them; the pipeline always passes both. Without a path they write `dataset_osv.log` and `fixes_osv.json` in the work folder; `--log my.log` / `--dump-fixes my.json` choose another file (a relative path is relative to the folder you run from, not the work folder).
+`--log` (steps 2 and 3) and `--dump-fixes` (step 2) are off unless you give them; the pipeline always passes them. Without a path they write `dataset_osv.log`, `train_osv.log` and `fixes_osv.json` in the work folder; `--log my.log` / `--dump-fixes my.json` choose another file (a relative path is relative to the folder you run from, not the work folder).
 
 The other flags (`--threads`, `--depth`, `--max-pos-per-repo`, `--max-repos`, `--strict`) are added to step 2 exactly as in the pipeline.
 
@@ -107,20 +112,22 @@ Get-ChildItem $env:TEMP -Directory -Filter 'osv_ds_*' | Remove-Item -Recurse -Fo
 Since the fix, the end of every run prints `temp folders that could not be deleted: N`, which should be 0.
 
 ## How the dataset is built (step 2)
-1. Read every OSV record of PyPI that was not withdrawn (`withdrawn`).
+1. Read every OSV record of PyPI that is not withdrawn and is not a `MAL-` record (a malicious package: nothing was fixed, so there is no fix commit to learn from).
 2. Fix commits are taken from three places and stored in the `evidence` field:
    - `git_range`: a GIT range with `fixed` (most reliable)
    - `fix_ref`: a link of type FIX that points to a commit
    - `web_ref`: any other link to a commit (noisier; `--strict` leaves these out)
 3. The same commit appearing in several records (PYSEC + GHSA and others) becomes a single record.
-4. For each repo: fetch only the needed commits, extract the code before and after (label 1), plus 2 random commits per fix from the history before the first fix (label 0, **unverified**).
+4. For each repo: fetch at most `--max-pos-per-repo` (12) fix commits, strongest evidence first (`git_range`, then `fix_ref`, then `web_ref`; within each, the earliest advisory first), and extract the code before and after each (label 1). Then pick 2 random commits per fix from the 120 commits before the first fix (label 0, **unverified**). A known fix of the repo is never picked as an ordinary commit, not even one beyond the 12.
 5. You can stop (Ctrl-C) and run again, as described above.
 
-New fields in every record (training ignores them): `published` (first publication date), `commit_date`, `vulns`, `evidence`. `published` minus `commit_date` is the fix's lead time.
+Extra fields that training ignores: every row has `commit_date` and `author_date`; fix rows (label 1) also have `vulns` (all advisory IDs), `published` (earliest advisory date) and `evidence`. `published` minus `commit_date` is the fix's lead time.
 
 ## Limitations to be aware of
-- The "ordinary" commits are not verified, and some of them may be silent fixes.
+- The "ordinary" commits are not verified, and some of them may be silent fixes that OSV does not know.
+- With `--strict`, `web_ref` links are ignored while the records are read, so a fix known only through a `web_ref` link is not protected: it can be picked as an ordinary commit.
+- Most fix rows rest only on a `web_ref` link (72% in the last full run; `check_labels.py` shows the split), and some of those links may point to a commit that is not the actual fix.
 - A record without a commit link cannot be used, and a link with a short sha that cannot be completed is dropped (statistics are printed at the start of the run).
 - Repos that were deleted or became private are skipped. Results change slightly between runs because OSV and GitHub change.
 - If you change dataset parameters (for example `--strict` or `--depth`) on an existing folder, the old dataset and the `.done` file stay. To start from scratch, use a new `--workdir`.
-- Training never touches `research/code/model.joblib`, the model `commit_analyzer.py` loads (the path is fixed in the code). To use a new model there, copy `osv_run/model_osv.joblib` to that name, keeping a backup of any existing one.
+- Training writes `osv_run/model_osv.joblib`. It does not touch `research/code/model.joblib`, the model `commit_analyzer.py` loads (the path is fixed in the code), unless you point `--out` at it. To use a new model there, copy `osv_run/model_osv.joblib` to that name, keeping a backup of any existing one.

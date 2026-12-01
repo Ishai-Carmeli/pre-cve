@@ -4,10 +4,10 @@
     Get-ChildItem $env:TEMP -Directory -Filter 'osv_ds_*' | Remove-Item -Recurse -Force
 
 - Done: running build_dataset seperately creates the same structure as running the pipline. 
-- Fix READMEs:
+- Done: Fix READMEs:
     - The repo readme: general progress
     - The repo in research how to operate the project. 
-- Priorities commits with fixed label
+- Priorities commits with fixed label, but not limited to them.
 - Make sure the same commit is not marked as positive and negative
 - Measure how much data is processed in this pipline (how many GB are saved to disk per work repo, and much in total)
 - Fix train_model.py:

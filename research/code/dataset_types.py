@@ -1,5 +1,5 @@
 """
-dataset_types.py - names for the data shapes used by build_dataset_osv.py.
+dataset_types.py - names for the data shapes used by build_dataset_osv.py and check_labels.py.
 
 Type hints only: Python ignores them when the scripts run. VS Code uses them to show what a variable
 holds when you hover over it.
@@ -92,6 +92,10 @@ class DatasetRow(TypedDict):
     # earliest advisory date
     published: NotRequired[str | None]
     evidence: NotRequired[list[Evidence]]
+
+
+# the fix list written by --dump-fixes (fixes_osv.json): repo "owner/name" -> {sha: main advisory ID}
+FixList = dict[str, dict[str, str]]
 
 
 RepoStats = Counter[str]

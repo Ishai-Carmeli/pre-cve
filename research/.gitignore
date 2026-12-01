@@ -6,3 +6,6 @@ osv_run/
 *.json
 *.jsonl*
 *.log
+# feature caches and trained models, in any work folder (--workdir)
+*.pkl
+*.joblib

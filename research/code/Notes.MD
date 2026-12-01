@@ -25,10 +25,13 @@ Solution: commits should be group by repositries.
 - We get atmost 12 commits out of every repository.
 
 - Finally block in work_repo ignore errors deleting tmp git folders.
+    - Fixed (commit d35cdec): rmtree clears the read-only flag and retries; folders it still cannot delete are counted in the summary.
 
 - pos_full contains only the fixes handled so far. When Step 4 picks negatives right after the first successful fix, the repo's later fixes aren't in pos_full yet. The fixes are ordered by advisory date, not commit date. So a later fix could have been committed before the first one, appear in its history, and be picked as a negative. It would then also be added as a positive when the loop reaches it.
+    - Fixed: work_repo also gets all the repo's known fixes (all_fixes), and none of them is picked as a negative. The last full run, built before the fix, had 22 such rows (check_labels.py: "also a label-1 row").
 
 - Negatives come from the 120 commits before the fix with the earliest advisory, not before the oldest fix. we might be adding the same fix as negative and positive
+    - Fixed: the same all_fixes check also covers fixes beyond the 12 (3 rows in the last full run: check_labels.py "only label 0"). The first fix is now the one with the strongest evidence, then the earliest advisory.
 
 - work_repo: Failed repositories aren't retried between runs.
 
@@ -47,3 +50,4 @@ doc docs example examples change changes changelog news license readme
 - record: saves only at most 15 files with the most change in a commit.
 
 - Currently, the code doesn't priorities download commits tags as fix_ref
+    - Fixed: fixes are fetched strongest evidence first (git_range, then fix_ref, then web_ref), then the earliest advisory; web_ref fixes still fill the 12 when there are not enough stronger ones.

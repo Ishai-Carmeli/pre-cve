@@ -3,6 +3,7 @@ train_model.py - train + honestly evaluate the silent-security-fix classifier.
 
     python train_model.py                     # research/osv_run/dataset_osv.jsonl -> research/osv_run/model_osv.joblib
     python train_model.py --workdir my_run    # the same file names, in another folder
+    python train_model.py --log               # also save everything printed to research/osv_run/train_osv.log
 
 Evaluation = 5-fold GroupKFold BY REPOSITORY: the model is always tested on projects it
 has never seen (otherwise it would just memorise project-specific vocabulary).
@@ -30,6 +31,7 @@ from sklearn.preprocessing import MaxAbsScaler
 from scipy.sparse import hstack
 
 from features import LEGACY_FAMILIES, commit_features, filter_text
+from my_logger import start_logging
 
 warnings.filterwarnings("ignore")
 
@@ -54,7 +56,8 @@ def load(path, cache):
     if os.path.exists(cache):
         return pickle.load(open(cache, "rb"))
     seen, out = set(), []
-    with open(path) as fh, mp.Pool(max(1, os.cpu_count())) as pool:
+    # os.cpu_count() can return None (unknown), so fall back to one process
+    with open(path) as fh, mp.Pool(os.cpu_count() or 1) as pool:
         for sha, repo, label, text, struct in pool.imap(_work, fh, chunksize=4):
             if sha in seen:
                 continue
@@ -75,10 +78,10 @@ def fit_models(text_tr, st_tr, y_tr):
     Xs_raw = dv.fit_transform(st_tr)
     Xs = sc.fit_transform(Xs_raw)
     lr = LogisticRegression(C=2.0, class_weight="balanced", max_iter=3000, solver="liblinear")
-    lr.fit(hstack([Xt, Xs]).tocsr(), y_tr)
+    lr.fit(hstack([Xt, Xs]).tocsr(), y_tr) # type: ignore
     gb = HistGradientBoostingClassifier(max_depth=4, learning_rate=0.06, max_iter=250, l2_regularization=1.0,
                                         class_weight="balanced", random_state=0)
-    gb.fit(Xs_raw.toarray(), y_tr)
+    gb.fit(Xs_raw.toarray(), y_tr) # type: ignore
     return {"tf": tf, "dv": dv, "sc": sc, "lr": lr, "gb": gb}
 
 
@@ -98,7 +101,7 @@ def report(name, y, s, prior):
         i = np.searchsorted(fpr, target, side="right") - 1
         t, f = tpr[i], max(fpr[i], 1e-9)
         prec = t * prior / (t * prior + f * (1 - prior))
-        row.append(f"@FPR{int(target*100)}%: recall={t:.0%} prec@{prior:.0%}prior={prec:.0%}")
+        row.append(f"@FPR{int(target*100)}%: recall={t:.0%} prec@{prior:.1%}prior={prec:.0%}")
     print("  ".join(row))
 
 
@@ -113,12 +116,22 @@ def main():
     ap.add_argument("--prior", type=float, default=0.02, help="assumed share of security commits in real traffic")
     ap.add_argument("--families", default=",".join(LEGACY_FAMILIES),
                     help="feature families to train on (base,calls,ast,ctx,path); default = the best measured: base,path")
+    ap.add_argument("--log", nargs="?", const="", default=None, metavar="PATH",
+                    help="also copy the printed output to a log file; without PATH: <workdir>/train_osv.log "
+                         "(overwritten on every run)")
     a = ap.parse_args()
     # paths not given on the command line go into the work folder
     a.data = a.data or os.path.join(a.workdir, "dataset_osv.jsonl")
     a.cache = a.cache or os.path.join(a.workdir, "features_osv.pkl")
     a.out = a.out or os.path.join(a.workdir, "model_osv.joblib")
+    # "" = --log was given without a path -> use the default name
+    if a.log == "":
+        a.log = os.path.join(a.workdir, "train_osv.log")
+    if a.log:
+        start_logging(a.log)
     fams = tuple(a.families.split(","))
+    # which data and settings this run used, so two logs can be compared
+    print(f"data: {a.data}\nfamilies: {','.join(fams)}  prior: {a.prior}")
 
     d = load(a.data, a.cache)
     d["text"] = [filter_text(t, fams) for t in d["text"]]
@@ -149,13 +162,13 @@ def main():
         return 2 * tp / max(1, 2 * tp + fp + fn)
     thresholds = {"flag": thr_at(0.02), "review": thr_at(0.10), "binary": float(max(ts, key=f1_at))}
     print("\nthresholds (from out-of-fold):", thresholds)
-    print("\nthreshold   recall   false-alarm-rate   precision(on this mix)   precision if 2% are security")
+    print(f"\nthreshold   recall   false-alarm-rate   precision(on this mix)   precision if {a.prior:.1%} are security")
     for t in (0.30, 0.40, thresholds["binary"], 0.55, 0.65, 0.80):
         pred = oof["ens"] >= t
         tp = (pred & (y == 1)).sum(); fp = (pred & (y == 0)).sum()
         rec, fpr_ = tp / y.sum(), fp / (y == 0).sum()
         print(f"{t:>8.3f}   {rec:>5.0%}    {fpr_:>8.0%}           {tp / max(1, tp + fp):>8.0%}"
-              f"                {rec * .02 / (rec * .02 + fpr_ * .98):>8.0%}")
+              f"                {rec * a.prior / (rec * a.prior + fpr_ * (1 - a.prior)):>8.0%}")
 
     m = fit_models(d["text"], d["struct"], y)
     import joblib

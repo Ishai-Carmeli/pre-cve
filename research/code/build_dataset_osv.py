@@ -20,9 +20,12 @@ How it works
        - any other reference that points to a commit        (evidence "web_ref", noisier; off with --strict)
        - references of type INTRODUCED are NEVER used (they point to the commit that CREATED the bug)
      The same commit listed by several advisories (PYSEC + GHSA + ...) becomes ONE entry.
-  3. For each repo (in parallel threads): fetch only the needed commits from GitHub, extract the code
-     before/after every fix (label 1) and a few random earlier commits of the same repo (label 0,
-     "ordinary" = unverified, exactly as in the original pipeline), and append them to the output.
+  3. For each repo (in parallel threads): fetch at most --max-pos-per-repo fix commits from GitHub, strongest
+     evidence first (git_range, then fix_ref, then web_ref; within each, the earliest advisory first), and
+     extract the code before/after every fix (label 1). Then take a few random commits from the history
+     before the first fix (label 0, "ordinary" = unverified, as in the original pipeline). A known fix of the
+     repo is never taken as an ordinary commit (with --strict, fixes known only through a web_ref link are
+     not known). Append everything to the output.
   Safe to stop (Ctrl-C) and run again: finished repos are remembered in <out>.done and skipped.
 
 Keep it next to commit_analyzer.py (it imports the file filters from there, so training and use filter
@@ -222,18 +225,23 @@ def collect_fixes(osv_dir: str, strict: bool = False, any_ecosystem: bool = Fals
     return fixes, st
 
 
+# strongest evidence first: a GIT range is the most reliable link to a fix commit, a generic web link the least
+EVIDENCE_ORDER: tuple[Evidence, ...] = ("git_range", "fix_ref", "web_ref")
+
+
+def evidence_rank(info: FixInfo) -> int:
+    """Position of the commit's strongest evidence in EVIDENCE_ORDER: 0 = it has a git_range link,
+    1 = its best link is fix_ref, 2 = only web_ref links (also used if no evidence is recorded)."""
+    return min((EVIDENCE_ORDER.index(e) for e in info["evidence"]), default=len(EVIDENCE_ORDER) - 1)
+
+
 def count_evidence(fixes: Fixes) -> EvidenceCounts:
     """Count each fix commit once, by its strongest evidence: git_range, else fix_ref, else web_ref.
     The three counts never overlap and add up to the number of unique fix commits."""
     counts: EvidenceCounts = Counter()
     for shas in fixes.values():
         for d in shas.values():
-            if "git_range" in d["evidence"]:
-                counts["git_range"] += 1
-            elif "fix_ref" in d["evidence"]:
-                counts["fix_ref"] += 1
-            else:
-                counts["web_ref"] += 1
+            counts[EVIDENCE_ORDER[evidence_rank(d)]] += 1
     return counts
 
 
@@ -297,9 +305,11 @@ def _force_remove(func: Callable[[str], object], path: str, exc: BaseException) 
         pass
 
 
-def work_repo(repo: str, shas: RepoFixes, neg_per_pos: int, out_path: str, done_path: str,
+def work_repo(repo: str, shas: RepoFixes, all_fixes: set[str], neg_per_pos: int, out_path: str, done_path: str,
               depth: int) -> RepoResult:
-    """Fetch one repo's fix commits (label 1) + random earlier commits (label 0); append to out_path."""
+    """Fetch one repo's fix commits (label 1) + random earlier commits (label 0); append to out_path.
+    `shas` are the fixes to fetch (at most --max-pos-per-repo of them); `all_fixes` are all the repo's known
+    fix shas, none of which is ever taken as an ordinary commit."""
     tmp = tempfile.mkdtemp(prefix="osv_ds_")
     got: RepoStats = Counter()
     try:
@@ -351,7 +361,9 @@ def work_repo(repo: str, shas: RepoFixes, neg_per_pos: int, out_path: str, done_
                 for h in hist:
                     if len(negs) >= want:
                         break
-                    if h in pos_full:
+                    # a known fix is never an ordinary commit, including one that is not fetched (beyond
+                    # --max-pos-per-repo) or not processed yet (a later fix of this loop)
+                    if h in all_fixes or h in pos_full:
                         continue
                     try:
                         r = record(tmp, h, 0, repo)
@@ -385,7 +397,8 @@ def main() -> None:
     ap.add_argument("--out", default=None, help="the dataset (default: <workdir>/dataset_osv.jsonl)")
     ap.add_argument("--max-repos", type=int, default=0, help="0 = all repos (default); otherwise process this many")
     ap.add_argument("--offset", type=int, default=0, help="skip the first N repos (e.g. for a disjoint hold-out set)")
-    ap.add_argument("--max-pos-per-repo", type=int, default=12, help="at most N fix commits per repo")
+    ap.add_argument("--max-pos-per-repo", type=int, default=12,
+                    help="at most N fix commits per repo, strongest evidence first (then the earliest advisory)")
     ap.add_argument("--neg-per-pos", type=int, default=2, help="ordinary commits per fix commit")
     ap.add_argument("--depth", type=int, default=120, help="history depth fetched around the first fix")
     ap.add_argument("--threads", type=int, default=8)
@@ -469,10 +482,12 @@ def main() -> None:
         # Future -> repo name
         futs: dict[Future[RepoResult], str] = {}
         for r in todo:
+            # strongest evidence first, then the earliest advisory; the first --max-pos-per-repo are fetched
             order: list[tuple[str, FixInfo]] = sorted(
-                fixes[r].items(), key=lambda kv: (kv[1]["published"] or "9999", kv[0]))
-            futs[ex.submit(work_repo, r, dict(order[:a.max_pos_per_repo]), a.neg_per_pos, a.out, done_path,
-                           a.depth)] = r
+                fixes[r].items(), key=lambda kv: (evidence_rank(kv[1]), kv[1]["published"] or "9999", kv[0]))
+            # the fixes to fetch, plus all the repo's fixes so that none of them becomes an ordinary commit
+            futs[ex.submit(work_repo, r, dict(order[:a.max_pos_per_repo]), set(fixes[r]), a.neg_per_pos, a.out,
+                           done_path, a.depth)] = r
         for f in as_completed(futs):
             n += 1
             try:

@@ -33,6 +33,8 @@ Each row is one commit: the message, the before/after code of up to 15 changed c
 - Dependency versions pinned in `requirements-lock.txt`
 - Data kept apart from the code: running the scripts one by one or through `run_osv_pipeline.py` produces the same files in `research/osv_run/`
 - Temporary git folders are deleted after each repo (on Windows they used to stay in `%TEMP%`: ~98 GB after a few runs)
+- `check_labels.py` checks a built dataset: ordinary rows that are known fixes, and the evidence behind the fix rows
+- Dataset fixes, in the code but not rebuilt yet: fix commits are taken strongest evidence first, and a known fix is never taken as an ordinary commit
 
 ## Run
 
@@ -41,7 +43,8 @@ Setup and commands: [research/README.md](research/README.md).
 ## Known issues
 
 Tracked in `research/code/Notes.MD`. The main ones:
-- **Negatives may contain fixes.** A fix later in the loop can be picked as an ordinary commit from the history before the first fix.
+- **Ordinary commits are unverified.** Fixes that OSV knows are no longer picked as ordinary commits (the last full run, built before that fix, had 25 such rows, 3 of which training saw as ordinary), but silent fixes that OSV doesn't know can still be among them.
+- **Weak evidence.** 72% of the fix rows of the last full run rest only on a `web_ref` link (any link to a commit, not one marked as the fix). How many of those are not the actual fix is unknown.
 - **Near-duplicates.** Backports (cherry-picks) of one fix appear as separate rows, so train/test must be split by repo.
 - **Dates.** `commit_date` is not when the fix landed on main, so lead time (`published − commit_date`) is approximate.
 - **Filters.** Code files named `news.py`, `changes.py`, `license.py`, … are dropped as documentation.
