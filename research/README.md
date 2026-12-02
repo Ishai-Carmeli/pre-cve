@@ -111,6 +111,16 @@ Get-ChildItem $env:TEMP -Directory -Filter 'osv_ds_*' | Remove-Item -Recurse -Fo
 ```
 Since the fix, the end of every run prints `temp folders that could not be deleted: N`, which should be 0.
 
+## Disk use
+Each repo's line shows how big its temporary git folder got before it was deleted (`[3/1118] libgit2/libgit2 +1 -2  10 MB`), so the per-repo sizes are also in `dataset_osv.log`. The end of the run adds two lines. A full build (all 1,118 repos, OSV records of 2026-11-17) printed:
+```
+      temp git data: 24.3 GB in total, 22 MB per repo on average, largest: 1.1 GB (voxel51/fiftyone)
+      dataset file: 662 MB
+```
+- `temp git data` is roughly what the run downloads from GitHub, and covers only this run. `dataset file` is the whole `dataset_osv.jsonl`, including rows from earlier runs that were resumed. Under 3% of what is downloaded ends up in the dataset.
+- The 24.3 GB is never on disk at once. Each folder is deleted when its repo is done, and at most `--threads` (8) exist at the same time: usually about 8 × 22 MB ≈ 180 MB. The most it can reach is the 8 largest repos running together, which is less than 8 × 1.1 GB = 8.8 GB.
+- Most of a folder is the history fetched around the first fix (`--depth 120`). The script reads only the changed files of the chosen commits, one file at a time, so memory use stays small.
+
 ## How the dataset is built (step 2)
 1. Read every OSV record of PyPI that is not withdrawn and is not a `MAL-` record (a malicious package: nothing was fixed, so there is no fix commit to learn from).
 2. Fix commits are taken from three places and stored in the `evidence` field:

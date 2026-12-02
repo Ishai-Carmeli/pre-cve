@@ -101,8 +101,8 @@ FixList = dict[str, dict[str, str]]
 RepoStats = Counter[str]
 """What happened while downloading one repo (work_repo). Keys:
 "pos" (fix commits written), "neg" (ordinary commits written), "fix_fetch_failed", "fix_unusable",
-"repo_unavailable", "tmp_not_removed" (1 if the repo's temp folder could not be deleted). main() adds them
-up over all repos, plus "repo_crashed"."""
+"repo_unavailable", "tmp_not_removed" (1 if the repo's temp folder could not be deleted), "tmp_bytes" (the size
+of the repo's temp folder just before it is deleted). main() adds them up over all repos, plus "repo_crashed"."""
 
 # what work_repo returns: (repo "owner/name", its RepoStats)
 RepoResult = tuple[str, RepoStats]

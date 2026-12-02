@@ -305,6 +305,26 @@ def _force_remove(func: Callable[[str], object], path: str, exc: BaseException) 
         pass
 
 
+def _dir_bytes(path: str) -> int:
+    """Total size in bytes of all the files under `path` (a repo's temp git folder)."""
+    size = 0
+    for root, _, files in os.walk(path):
+        for name in files:
+            # a file that cannot be read is left out of the total
+            try:
+                size += os.path.getsize(os.path.join(root, name))
+            except OSError:
+                pass
+    return size
+
+
+def _size(n: int) -> str:
+    """A size in bytes as text: "38 MB", or "1.3 GB" once it would show 1000 MB or more, so it never shows
+    "1024 MB" (1 MB = 1024 * 1024 bytes, as Windows counts)."""
+    mb = n / 1024 ** 2
+    return f"{n / 1024 ** 3:.1f} GB" if round(mb) >= 1000 else f"{mb:.0f} MB"
+
+
 def work_repo(repo: str, shas: RepoFixes, all_fixes: set[str], neg_per_pos: int, out_path: str, done_path: str,
               depth: int) -> RepoResult:
     """Fetch one repo's fix commits (label 1) + random earlier commits (label 0); append to out_path.
@@ -380,6 +400,8 @@ def work_repo(repo: str, shas: RepoFixes, all_fixes: set[str], neg_per_pos: int,
             with open(done_path, "a", encoding="utf-8") as fh:
                 fh.write(repo + "\n")
     finally:
+        # what this repo put on disk, measured just before its folder is deleted
+        got["tmp_bytes"] = _dir_bytes(tmp)
         shutil.rmtree(tmp, onexc=_force_remove)
         # still there = something could not be deleted even after clearing read-only (e.g. a locked file)
         if os.path.exists(tmp):
@@ -477,6 +499,8 @@ def main() -> None:
     total: RepoStats = Counter()
     # how many repos have finished so far (the n in "[n/len(todo)]")
     n = 0
+    # (size in bytes, repo) of the largest temp folder of this run
+    biggest: tuple[int, str] = (0, "")
     ex = ThreadPoolExecutor(a.threads)
     try:
         # Future -> repo name
@@ -493,7 +517,9 @@ def main() -> None:
             try:
                 repo, got = f.result()
                 total.update(got)
-                print(f"[{n}/{len(todo)}] {repo} +{got['pos']} -{got['neg']}"
+                if got["tmp_bytes"] > biggest[0]:
+                    biggest = (got["tmp_bytes"], repo)
+                print(f"[{n}/{len(todo)}] {repo} +{got['pos']} -{got['neg']}  {_size(got['tmp_bytes'])}"
                       + (" (repo unavailable)" if got["repo_unavailable"] else ""), flush=True)
             except Exception as e:
                 total["repo_crashed"] += 1
@@ -508,6 +534,11 @@ def main() -> None:
           f"unusable (no code files/merge): {total['fix_unusable']}, "
           f"repos gone/private: {total['repo_unavailable']}, crashed: {total['repo_crashed']}")
     print(f"      temp folders that could not be deleted: {total['tmp_not_removed']} (in {tempfile.gettempdir()})")
+    # repos whose size is known: a crashed repo returns no RepoStats
+    measured = max(1, n - total["repo_crashed"])
+    print(f"      temp git data: {_size(total['tmp_bytes'])} in total, {_size(total['tmp_bytes'] // measured)} per repo "
+          f"on average, largest: {_size(biggest[0])} ({biggest[1] or '-'})")
+    print(f"      dataset file: {_size(os.path.getsize(a.out)) if os.path.exists(a.out) else 'not written'}")
     # cache and model next to the dataset (run_osv_pipeline.py passes --out but not --workdir)
     data_dir = os.path.dirname(os.path.abspath(a.out))
     print(f"next: python train_model.py --data {a.out} --cache {os.path.join(data_dir, 'features_osv.pkl')} "
