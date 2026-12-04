@@ -9,3 +9,5 @@ osv_run/
 # feature caches and trained models, in any work folder (--workdir)
 *.pkl
 *.joblib
+
+claude-context/
