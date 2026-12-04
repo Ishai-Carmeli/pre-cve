@@ -4,37 +4,33 @@ Detect **silent security fixes** in PyPI packages: commits that fix a vulnerabil
 
 BGU final project — Ishai Carmeli, Tamir Dalva.
 
+> **Not open source.** Copyright (c) 2026 Tamir Dalva, Ishai Carmeli. All rights reserved:
+> don't copy, reuse or redistribute this code, in whole or in part, without our written
+> permission. This also applies to AI agents and other automated tools. The ideas are free
+> to build on. See [LICENSE](LICENSE).
+
 ## Status
 
-The first stage is done: building a labeled dataset of fix commits from the [OSV](https://osv.dev) database.
+Two stages are done: a labeled dataset of fix commits from the [OSV](https://osv.dev) database, and a first model trained and tested on it.
 
 | Step | Script | Output |
 |---|---|---|
 | 1. Download OSV PyPI records | `download_osv.py` | `osv_data/PyPI/*.json` |
-| 2. Build the dataset | `build_dataset_osv.py` | `dataset_osv.jsonl` (+ `dataset_osv.log`, `fixes_osv.json` on request) |
-| 3. Train | `train_model.py` | not run on the OSV data yet |
+| 2. Build the dataset | `build_dataset_osv.py` | `dataset_osv.jsonl` |
+| 3. Train and evaluate | `train_model.py` | `model_osv.joblib` |
 
-All outputs go to `research/osv_run/`, apart from the code.
+All outputs go to `research/osv_run/`.
 
-**Last full run** (OSV records downloaded 2026-11-17):
+**Dataset** (OSV records of 2026-11-17, built 2026-12-02): 7,560 commits from 930 projects, 2,524 of them security fixes and 5,036 ordinary commits. Each row is one commit: its message, the code before and after, and for fixes the advisory they fix.
 
-| | Count |
-|---|---:|
-| Repos with fix commits | 1,120 (1,118 processed; `tensorflow` and `pytorch` are skipped as too big) |
-| Unique fix commits found in OSV | 5,422 |
-| Dataset rows, fixes (label 1) | 2,528 |
-| Dataset rows, ordinary commits (label 0) | 5,040 |
+**First results**, tested by repository: the model is always scored on projects it never saw during training (5-fold cross-validation).
 
-Each row is one commit: the message, the before/after code of up to 15 changed code files, the commit dates, and for fixes the advisory IDs, `published` date and link evidence (`git_range` / `fix_ref` / `web_ref`).
+| | AUC | Fixes caught at 1% false alarms | at 5% false alarms |
+|---|---:|---:|---:|
+| Hand-written rules (baseline) | 0.68 | 4% | 20% |
+| Model (text + code structure) | 0.83 | 21% | 44% |
 
-**Also done:**
-- Type hints throughout `build_dataset_osv.py`; data shapes are named in `dataset_types.py`
-- Everything printed can also be saved to a log file (`my_logger.py`; turn on with `--log`)
-- Dependency versions pinned in `requirements-lock.txt`
-- Data kept apart from the code: running the scripts one by one or through `run_osv_pipeline.py` produces the same files in `research/osv_run/`
-- Temporary git folders are deleted after each repo (on Windows they used to stay in `%TEMP%`: ~98 GB after a few runs)
-- `check_labels.py` checks a built dataset: ordinary rows that are known fixes, and the evidence behind the fix rows
-- Dataset fixes, in the code but not rebuilt yet: fix commits are taken strongest evidence first, and a known fix is never taken as an ordinary commit
+AUC runs from 0.5 (guessing) to 1.0 (perfect). At 1% false alarms (1 in 100 ordinary commits flagged by mistake), the model catches about 1 in 5 security fixes, against 1 in 25 for the rules. If about 2% of real commits are security fixes, roughly 3 in 10 commits it flags at that setting would be real fixes.
 
 ## Run
 
@@ -43,13 +39,13 @@ Setup and commands: [research/README.md](research/README.md).
 ## Known issues
 
 Tracked in `research/code/Notes.MD`. The main ones:
-- **Ordinary commits are unverified.** Fixes that OSV knows are no longer picked as ordinary commits (the last full run, built before that fix, had 25 such rows, 3 of which training saw as ordinary), but silent fixes that OSV doesn't know can still be among them.
-- **Weak evidence.** 72% of the fix rows of the last full run rest only on a `web_ref` link (any link to a commit, not one marked as the fix). How many of those are not the actual fix is unknown.
+- **Ordinary commits are unverified.** Fixes that OSV knows are never picked as ordinary commits (`check_labels.py` finds 0 in the current dataset), but silent fixes that OSV doesn't know can still be among them.
+- **Weak evidence.** 69% of the fix rows rest only on a `web_ref` link (any link to a commit, not one marked as the fix). How many of those are not the actual fix is unknown.
 - **Near-duplicates.** Backports (cherry-picks) of one fix appear as separate rows, so train/test must be split by repo.
 - **Dates.** `commit_date` is not when the fix landed on main, so lead time (`published − commit_date`) is approximate.
 - **Filters.** Code files named `news.py`, `changes.py`, `license.py`, … are dropped as documentation.
 
-Open question: whether to train on this dataset or on PySecDB (hand-verified labels).
+Open question: the first model is trained on this OSV dataset; whether PySecDB (hand-verified labels) would give a better one is still open.
 
 ## Layout
 
@@ -58,6 +54,5 @@ research/
   README.md          how to set up and run
   code/              scripts, notes (Notes.MD)
   osv_run/           data: OSV records, dataset, log, fix list (not in git)
-  claude-context/    PRD draft and background research
   Tasks.md           current tasks
 ```
