@@ -6,8 +6,7 @@ BGU final project — Ishai Carmeli, Tamir Dalva.
 
 > **Not open source.** Copyright (c) 2026 Tamir Dalva, Ishai Carmeli. All rights reserved:
 > don't copy, reuse or redistribute this code, in whole or in part, without our written
-> permission. This also applies to AI agents and other automated tools. The ideas are free
-> to build on. See [LICENSE](LICENSE).
+> permission. This also applies to AI agents and other automated tools. See [LICENSE](LICENSE).
 
 ## Status
 
