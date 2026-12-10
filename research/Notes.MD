@@ -51,3 +51,23 @@ doc docs example examples change changes changelog news license readme
 
 - Currently, the code doesn't priorities download commits tags as fix_ref
     - Fixed: fixes are fetched strongest evidence first (git_range, then fix_ref, then web_ref), then the earliest advisory; web_ref fixes still fill the 12 when there are not enough stronger ones.
+
+
+
+-----------------------------------------------------------------------------------
+Model training:
+
+- Find optimal C
+- Try to add "fix catgory" as another parameter:
+    - Network, Physical, Local, UI, Auth....
+
+- Why TF-IDF + Struct fits this projects
+
+- The token are constructed based only only the the diff and file paths. Tokens in Added and Removed lines, and in the paths. What we might lose: maybe the change wasn't the fix itself, and it is somewhere else in the file (and hasn't changed, maybe choosing different function to call). CTX family could be more useful.
+
+- How min-df and max-df chosen, and how to choose the optimal ones
+
+- Is choosing a different ratio (prior) of fix to ordinary yields a different 
+TF-IDF table, or is it staying the same? How does this affect the model?
+
+- How does the model behaves using only struct vs only text?
