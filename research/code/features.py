@@ -31,6 +31,7 @@ import warnings
 from collections import Counter
 
 import security_patch_detector as spd
+from feature_types import StructFeatures
 
 MAX_TEXT_CHARS = 60_000
 MAX_CTX_CHARS = 20_000
@@ -47,13 +48,27 @@ _SENSITIVE_PATH = re.compile(
     r"oauth|cookie|xml|serializ|pickle|upload|shell|exec|parse|url|path|file|http|request|login|acl|"
     r"validat|filter|template|render)", re.I)
 _STMT = {
-    "raise": r"^\s*raise\b", "if": r"^\s*(el)?if\b", "try": r"^\s*(try|except|finally)\b",
-    "assert": r"^\s*assert\b", "return": r"^\s*return\b", "len": r"\blen\(", "in": r"\b(not\s+)?in\b",
-    "isinstance": r"\bisinstance\(", "import": r"^\s*(from|import)\b", "def": r"^\s*(async\s+)?def\b",
-    "class": r"^\s*class\b", "comment": r"^\s*#", "string": r"['\"]", "regex": r"\bre\.(compile|match|search|sub|fullmatch)",
-    "startswith": r"\.(startswith|endswith)\(", "none": r"\bis (not )?None\b", "eq": r"==|!=",
-    "limit": r"(?i)(max|limit|size|length|depth|timeout)", "os": r"\bos\.|\bpath\b|\bPath\(",
-    "bytes": r"\bbytes|bytearray|memoryview|\bbuf", "c_unsafe": r"\b(memcpy|strcpy|malloc|free|sizeof)\b",
+    "raise": r"^\s*raise\b",
+    "if": r"^\s*(el)?if\b",
+    "try": r"^\s*(try|except|finally)\b",
+    "assert": r"^\s*assert\b",
+    "return": r"^\s*return\b",
+    "len": r"\blen\(",
+    "in": r"\b(not\s+)?in\b",
+    "isinstance": r"\bisinstance\(",
+    "import": r"^\s*(from|import)\b",
+    "def": r"^\s*(async\s+)?def\b",
+    "class": r"^\s*class\b",
+    "comment": r"^\s*#",
+    "string": r"['\"]",
+    "regex": r"\bre\.(compile|match|search|sub|fullmatch)",
+    "startswith": r"\.(startswith|endswith)\(",
+    "none": r"\bis (not )?None\b",
+    "eq": r"==|!=",
+    "limit": r"(?i)(max|limit|size|length|depth|timeout)",
+    "os": r"\bos\.|\bpath\b|\bPath\(",
+    "bytes": r"\bbytes|bytearray|memoryview|\bbuf",
+    "c_unsafe": r"\b(memcpy|strcpy|malloc|free|sizeof)\b",
 }
 _STMT_RE = {k: re.compile(v) for k, v in _STMT.items()}
 
@@ -128,7 +143,7 @@ def _delta_tokens(before: Counter, after: Counter, prefix: str, lower: bool = Fa
     return out
 
 
-def commit_features(files: list[dict], families=None) -> tuple[str, dict]:
+def commit_features(files: list[dict], families=None) -> tuple[str, StructFeatures]:
     """files: [{'path','before','after'}, ...]  ->  (text_document, struct_features).
     `families`: restrict the text to these families (default: keep everything)."""
     toks: list[str] = []
@@ -213,10 +228,12 @@ def commit_features(files: list[dict], families=None) -> tuple[str, dict]:
                 for kind, name in names:
                     toks.extend(_split_tokens(name, kind))
 
-    out = {k: math.log1p(v) if v >= 0 else -math.log1p(-v) for k, v in struct.items()}
+    out: StructFeatures = {k: math.log1p(v) if v >= 0 else -math.log1p(-v) for k, v in struct.items()}
     out.update({
-        "n_files": math.log1p(len(files)), "n_py": math.log1p(n_py),
-        "lines_added": math.log1p(added_total), "lines_removed": math.log1p(removed_total),
+        "n_files": math.log1p(len(files)), 
+        "n_py": math.log1p(n_py),
+        "lines_added": math.log1p(added_total),
+        "lines_removed": math.log1p(removed_total),
         "net_lines": math.copysign(math.log1p(abs(added_total - removed_total)), added_total - removed_total),
         "sensitive_files": math.log1p(sensitive),
         "sensitive_frac": sensitive / max(1, len(files)),

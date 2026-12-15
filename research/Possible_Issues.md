@@ -6,7 +6,19 @@ Fragile places found while reading the code, kept for later review. Nothing here
 - *High* = affects the current flow: a normal run today (`base,path` tokens, current dataset) gives different data or features because of it.
 - *Low* = doesn't affect the current flow, but could if we change something.
 
-Within each group, the most important comes first. Counts are from the current `dataset_osv.jsonl` (7,577 commits, 2,531 of them security fixes). Line numbers are from 2026-12-10 and may move.
+Issues 1–10 are sorted by importance within each group. Newer ones are added at the end of their group, so the numbers never change. Counts are from the current `dataset_osv.jsonl` (7,577 commits, 2,531 of them security fixes; 7,560 commits after removing duplicates). Line numbers are from 2026-12-10 (issues 1–10) and 2026-12-15 (11 and up), and may move.
+
+## Where to start
+
+Sorted by when each issue starts to matter:
+
+| When | Issues | Why |
+|---|---|---|
+| Now | 16 | one test for `commit_features` protects every later change |
+| Before changing `features.py` | 7, 8 | we could train on old or empty features without noticing |
+| Before comparing settings (`C`, `min_df`, ...) | 11, 18, 26 | so we can trust the scores, and know which settings gave them |
+| Before building the dataset again | 12, 20 | both can add fixes to it |
+| Before the website uses the analyzer | 13, 14, 17, 27 | it has to run the model, on the same files as in training, with few false alarms |
 
 ## High
 
@@ -46,6 +58,78 @@ Within each group, the most important comes first. Counts are from the current `
 - **Effect:** happens in every commit: two columns with almost the same information. The effect on the results is probably small, but we haven't measured it.
 - **Possible fix:** add the pieces only when a name has more than one.
 
+### 11. The same project under two repo names
+- **Where:** [train_model.py:142](code/train_model.py#L142), `GroupKFold`
+- **Problem:** training and test are split by repo name, but at least 26 projects are in the dataset under two names. The second name is an old GitHub name (`samuelcolvin/pydantic` and `pydantic/pydantic`) or a fork (`twangboy/salt` and `saltstack/salt`).
+- **Effect:** 17 of these projects (341 commits, 4.5%) have one name in training and the other in the test, so the model is tested on projects it has partly seen. The scores can look better than they are; we haven't measured by how much. It also means the "unseen repos" in issue 1 aren't always unseen.
+- **Possible fix:** give all the names of a project one name before splitting. GitHub redirects old names to the current one; forks need a separate check.
+
+### 12. One in five fetched fixes is dropped
+- **Where:** [build_dataset_osv.py:256](code/build_dataset_osv.py#L256), `record`
+- **Problem:** a merge commit is always dropped, even when the advisory links to it as the fix. A fix is also dropped if none of its files passes the filters, for example when it changes only an `.html` file or files under `static/`, or when it only deletes files. A dropped fix still uses one of the repo's 12 places (`--max-pos-per-repo`).
+- **Effect:** in the last full run, 620 of the 3,151 fetched fixes (20%) were "unusable". The log counts all the reasons together, including errors such as a timeout, so we don't know how many of them are merge commits.
+- **Possible fix:** count each reason separately. For a merge commit, compare it with its first parent, which gives everything the pull request changed.
+
+### 19. The model learns from comments
+- **Where:** [features.py:160](code/features.py#L160), `commit_features` (`A:` and `R:` tokens)
+- **Problem:** words in changed comments and docstrings become tokens like any other word. Only `X:` skips comment lines. So the answer to the question in `Notes.MD` is yes: we train on comments, and a comment can describe the fix.
+- **Effect:** `A:prevent` is the 7th strongest security word in `train_osv.log`, and it is in 166 fixes but only 46 ordinary commits. In Python files it is never code: it appears 206 times in comments and 159 times in docstrings and other strings. People who hide a fix probably don't write such comments, so the model may be weaker on silent fixes than the scores show. Words at the end of a sentence also keep the period, so `A:path.` and `A:path` are different words (1,457 of the model's 33,339 words end with a period).
+- **Possible fix:** train without comments and docstrings, and compare the scores.
+
+### 20. Fixes linked only through a pull request are not used
+- **Where:** [build_dataset_osv.py:77](code/build_dataset_osv.py#L77), `_COMMIT_URL`
+- **Problem:** only links to a commit on GitHub are used. This is on purpose (see [osv_record_format.MD](code/osv_record_format.MD)), but a pull request link also leads to the fix.
+- **Effect:** 374 vulnerabilities have no commit link in any advisory but do link to a pull request (405 different ones). That could add up to 405 fixes to the current 2,531. Links to commits on other sites, such as GitLab, would add only about 40 vulnerabilities.
+- **Possible fix:** fetch the pull request's commits from GitHub (`refs/pull/<number>/head`).
+
+### 21. A repo's ordinary commits come from one period
+- **Where:** [build_dataset_osv.py:376](code/build_dataset_osv.py#L376), `work_repo`
+- **Problem:** all the ordinary commits of a repo are picked from the 120 commits before its first fix, but its fixes can be from any time.
+- **Effect:** in the 434 repos with at least two fixes, the fixes cover 301 days (median) and the ordinary commits 102. So the ordinary commits show less of the project's normal work than they could.
+- **Possible fix:** pick 2 ordinary commits before each fix. This needs more fetching, because every later fetch cuts the history again (see the comment at line 348).
+
+### 22. The line counts in `struct` are made for Python
+- **Where:** [features.py:49](code/features.py#L49), `_STMT`
+- **Problem:** the patterns behind `A:if`, `A:raise`, `A:comment` and the others look for Python, but they run on every file. In C, `#include` counts as a comment and a real comment (`//`) doesn't. In JavaScript, `throw` isn't counted as `raise`, and `function` isn't counted as `def`.
+- **Effect:** 951 commits (12.6%), 318 of them fixes, have at least one file that isn't Python, so some of their counts are wrong. This will matter more if we add other ecosystems, such as npm.
+- **Possible fix:** write patterns for each language, or count only Python files.
+
+### 23. Some rules match calls they shouldn't
+- **Where:** [security_patch_detector.py:358](code/security_patch_detector.py#L358) and [security_patch_detector.py:385](code/security_patch_detector.py#L385), `_SWAP_RULES`; [security_patch_detector.py:443](code/security_patch_detector.py#L443), `_KWARG_RULES`
+- **Problem:** some rules check only the last word of a call. `urllib.parse.quote()` is for URLs, but it sets off `shlex-quote`, which is about shell commands. `re.escape()` is for regular expressions, but it sets off `html-escape`. `queue.get(timeout=5)` sets off `request-timeout`, which is about network calls.
+- **Effect:** the rules are part of `struct`, so the model gets a wrong signal. `re.escape` is the only reason for 20 of the 96 commits marked `html-escape`, and URL or SQL functions are the only reason for 6 of the 35 marked `shlex-quote`.
+- **Possible fix:** use the full name of the call in these rules.
+
+### 24. Security-related file names are matched loosely
+- **Where:** [features.py:45](code/features.py#L45), `_SENSITIVE_PATH` (`sensitive_files` and `sensitive_frac`)
+- **Problem:** it looks for parts of words, so `profile.py` ("file"), `design.py` ("sign") and `tokenizer.py` ("token") count as security-related. It also looks only at the file name, so `auth/views.py` doesn't count.
+- **Effect:** at least 65 of the 1,847 marked files have a clearly unrelated name, and 258 files in folders such as `auth/` or `security/` aren't marked.
+- **Possible fix:** match whole words, and look at the folders too.
+
+### 34. Some rules miss the calls they were written for
+- **Where:** [security_patch_detector.py:187](code/security_patch_detector.py#L187), `visit_Call`, and [security_patch_detector.py:404](code/security_patch_detector.py#L404), `_match`
+- **Problem:** this is the opposite of issue 23. Decorators without parentheses aren't calls, so removing `@csrf_exempt` or adding `@login_required` sets off nothing, although the rules list both names. Most rules also need the exact full name: `from pickle import loads` with `loads(x)`, and `import yaml as y` with `y.load(x)`, are missed.
+- **Effect:** the `csrf` rule never matched in our dataset. 8 commits, 4 of them fixes, add or remove one of these decorators. We haven't counted the missed imports.
+- **Possible fix:** count decorators as calls, and use the file's imports to find the full name of each call.
+
+### 35. Moved code looks like a fix to the rules
+- **Where:** [features.py:196](code/features.py#L196), `commit_features` (`rule:...`)
+- **Problem:** the rules compare one file at a time, so moving `yaml.load` from one file to another counts as removing it.
+- **Effect:** in at least 22 commits, 9 of them fixes, a rule about a dangerous call or argument matches only because the files are checked separately.
+- **Possible fix:** compare the counts of the whole commit instead of each file.
+
+### 36. "Couldn't read the file" looks like "no change"
+- **Where:** [features.py:203](code/features.py#L203), `commit_features` (`d_...` and `ast_same`)
+- **Problem:** a Python file that can't be parsed, such as old Python 2 code, adds nothing to these numbers. That looks the same to the model as a file where nothing changed.
+- **Effect:** 399 commits, 126 of them fixes, have at least one such file.
+- **Possible fix:** add a number that counts the files that couldn't be parsed.
+
+### 37. The line kinds also match text that isn't code
+- **Where:** [features.py:50](code/features.py#L50), `_STMT`
+- **Problem:** the kinds of changed lines (`A:if`, `A:os` and the others) are found by searching the text of each line, not from the syntax tree. A docstring line such as `if the path is empty, return None` counts as `if` and as `os`.
+- **Effect:** some of these counts are too high. We haven't counted how many commits this changes.
+- **Possible fix:** for Python files that can be parsed, count the tree's nodes that are on changed lines, and keep the text search for all other files.
+
 ## Low
 
 ### 7. An old feature cache is reused without a warning
@@ -71,3 +155,111 @@ Within each group, the most important comes first. Counts are from the current `
 - **Problem:** it says `path` is "off by default", but training uses `base,path` by default.
 - **Effect:** none on the results, but it can mislead a reader.
 - **Possible fix:** correct the comment.
+
+### 13. Different file limits in the dataset and in the analyzer
+- **Where:** [commit_analyzer.py:66](code/commit_analyzer.py#L66), `MAX_FILE_BYTES` and `MAX_SOURCE_FILES`; [build_dataset_osv.py:69](code/build_dataset_osv.py#L69), `MAX_FILE` and `MAX_FILES`
+- **Problem:** the dataset keeps at most 15 files per commit, up to 120,000 characters each. `commit_analyzer.py` gives the model up to 40 files, up to 400,000 characters each. `research/README.md` says both filter exactly the same files, but only the filters by file name are shared.
+- **Effect:** none today, because the analyzer isn't part of training. When we use the model through it, large commits will look different from the ones the model learned from.
+- **Possible fix:** use the same limits in both files.
+
+### 14. The analyzer works without the model and doesn't warn
+- **Where:** [commit_analyzer.py:48](code/commit_analyzer.py#L48), `load_model`
+- **Problem:** it looks for `research/code/model.joblib`. That file doesn't exist now, so the verdict comes only from the hand-written rules. The only sign is `score=` instead of `p=` in the output.
+- **Effect:** none on training. But someone who tries the analyzer can think they are testing the model.
+- **Possible fix:** print a warning when the model is missing.
+
+### 15. The "text model" also gets `struct`
+- **Where:** [train_model.py:81](code/train_model.py#L81), `fit_models`
+- **Problem:** in `train_osv.log`, the row `text model (LR)` is trained on the words and on `struct` together. No row measures the words alone.
+- **Effect:** none on the results, but comparing this row (AUC 0.833) with `structure model (GB)` (0.770) doesn't answer the "only struct vs only text" question in `Notes.MD`.
+- **Possible fix:** rename the row, and train on the words alone when we want that comparison.
+
+### 16. No tests
+- **Where:** `research/code/`, mainly [features.py](code/features.py)
+- **Problem:** nothing checks that the code still works after a change. A mistake in `commit_features` doesn't stop the training, and even a crash is hidden (issue 8).
+- **Effect:** none until someone edits the code. Then the only sign of a mistake may be slightly different scores.
+- **Possible fix:** start with one test for `commit_features`, using the `yaml.load` example in [commit_features.md](code/commit_features.md), which already lists every expected token. Compare the tokens without their order: `K:` and `S:` tokens can come out in a different order on every run.
+
+### 17. The code that reads a commit exists twice
+- **Where:** [build_dataset_osv.py:253](code/build_dataset_osv.py#L253), `record`, and [commit_analyzer.py:208](code/commit_analyzer.py#L208), `analyze_commit`
+- **Problem:** each has its own git calls, file limits and loop over the changed files. The dataset builder also imports its file filters (`_TEST_RE` and others) from the analyzer, so changing them there changes the next dataset.
+- **Effect:** the limits are already different (issue 13).
+- **Possible fix:** move the filters, the limits and the code that reads the files into one module that both use.
+
+### 18. Training settings are fixed in the code and not recorded
+- **Where:** [train_model.py:72](code/train_model.py#L72), `fit_models`, and [train_model.py:39](code/train_model.py#L39), `W_LR`
+- **Problem:** `C`, `min_df`, `max_df` and the 85/15 blend can only be changed by editing the file, and `train_osv.log` doesn't show them. `W_LR` isn't saved with the model either, so changing it also changes the predictions of models that are already trained, but not their thresholds.
+- **Effect:** none today. When we compare settings, we won't know which values gave which log.
+- **Possible fix:** make them flags, print them in the log, and save `W_LR` in the model file.
+
+### 25. The rules baseline is weaker than the real rules tool
+- **Where:** [train_model.py:148](code/train_model.py#L148), `baseline`, and [features.py:231](code/features.py#L231), `rule_total`
+- **Problem:** the row `hand-written rules` in `train_osv.log` only adds up the code rules for Python files. The real tool, `commit_analyzer.py`, also uses Bandit, the commit message, rules for other languages, and signs that a commit is not a fix.
+- **Effect:** none on the model. But the main README compares the model with this baseline (21% against 4% of the fixes, at 1% false alarms), and the real tool may do better than 4%. For example, 775 commits (10.3%), 257 of them fixes, have no Python file, so their baseline score is always 0.
+- **Possible fix:** run the real tool on the same commits, without the commit message (the model doesn't see it either), or say in the README that the baseline is simplified.
+
+### 26. The same commits are used to choose settings and to report scores
+- **Where:** [train_model.py:39](code/train_model.py#L39), `W_LR`, and [train_model.py:163](code/train_model.py#L163), `thresholds`
+- **Problem:** no commits are kept aside for a final check. If we try many values of `C` or `min_df` and keep the best one, its score will look a little better than the model really is, because we picked it for doing well on these commits.
+- **Effect:** probably small today, because only the blend, the token families and the thresholds were chosen this way.
+- **Possible fix:** keep some repos aside until the final check. `--offset` in `build_dataset_osv.py` was made for this.
+
+### 27. The analyzer's default threshold gives many false alarms
+- **Where:** [commit_analyzer.py:289](code/commit_analyzer.py#L289), `_apply_model`
+- **Problem:** by default it uses the `binary` threshold (0.455), which fits our dataset, where a third of the commits are fixes. In real repos, fixes are much rarer. The stricter thresholds saved with the model, `flag` and `review`, are never used.
+- **Effect:** none today, because there is no `model.joblib` (issue 14). With the current model, `binary` flags 19% of the ordinary commits. If 2% of the commits are fixes, only about 7 of every 100 alerts would be real.
+- **Possible fix:** use `flag` by default (about 2% false alarms).
+
+### 28. An interrupted download looks complete
+- **Where:** [download_osv.py:115](code/download_osv.py#L115), `main`
+- **Problem:** if it stops while extracting the records, the next run finds some of them and prints "nothing to do". It doesn't check `_source.txt`, which is written only at the end.
+- **Effect:** none today: the current folder is complete (26,963 records). After an interrupted run, we would build a smaller dataset without knowing.
+- **Possible fix:** count the folder as complete only when `_source.txt` exists.
+
+### 29. An interrupted training can leave a broken cache
+- **Where:** [train_model.py:68](code/train_model.py#L68), `load`
+- **Problem:** if it stops while writing `features_osv.pkl`, half a file stays on disk. The next runs try to read it and crash, until it is deleted.
+- **Effect:** none today.
+- **Possible fix:** write to a temporary file and rename it at the end, as `download_osv.py` does with the zip.
+
+### 30. The lock file works only on Windows
+- **Where:** [requirements-lock.txt](code/requirements-lock.txt)
+- **Problem:** it includes `pywin32`, which exists only for Windows, so installing from it fails on Linux and Mac. 44 of its 60 packages aren't needed by `requirements.txt`, for example the web server `uvicorn`; they look like leftovers from Semgrep. The file is also saved as UTF-16, so git treats it as binary and can't show its changes.
+- **Effect:** none on Windows. It will matter for Docker, or for a teammate on Linux or Mac.
+- **Possible fix:** create it again in a clean environment and save it as UTF-8.
+
+### 31. Some files and functions do too many things
+- **Where:** [security_patch_detector.py](code/security_patch_detector.py) (1,104 lines), `main` in [build_dataset_osv.py:413](code/build_dataset_osv.py#L413) (133 lines), `commit_features` in [features.py:131](code/features.py#L131) (103 lines), `main` in [train_model.py:108](code/train_model.py#L108) (77 lines)
+- **Problem:** for example, `security_patch_detector.py` holds the rules, Bandit, Semgrep, the online advisory lookups and a command line. The cross-validation is inside `main` of `train_model.py`, so every experiment has to change `main`.
+- **Effect:** none on the results, but changes and tests are harder than they need to be.
+- **Possible fix:** split each one when we have to change it anyway, after it has tests (issue 16).
+
+### 32. Docs that are out of date
+- **Where and problem:**
+  - `README.md`, lines 40 and 54: `Notes.MD` is now in `research/`, not in `research/code/`.
+  - `README.md`, line 47: PySecDB is still an open question there, but it was ruled out on 2026-12-04 because of its license.
+  - `README.md`, line 25: "projects it never saw" isn't fully true (issue 11).
+  - `research/README.md`, line 28, and `build_dataset_osv.py`, line 31: training and use don't filter "exactly the same files" (issue 13).
+  - `research/README.md`, line 108, and `Notes.MD`, line 28: commit `d35cdec` isn't in the git history any more. The same change is now `c2abc37`.
+  - `research/README.md`, line 139: 72% of the fix rows rest only on a `web_ref` link. In the current dataset it's 69%.
+  - `research/README.md` doesn't say that `tensorflow/tensorflow` and `pytorch/pytorch` are skipped by default (`--skip`).
+  - `requirements.txt`, `build_dataset_osv.py` and `download_osv.py` mention `build_dataset.py`, which isn't in the repo.
+- **Effect:** none on the results, but they can mislead a reader.
+- **Possible fix:** correct them all at once.
+
+### 33. Small leftovers
+- **Where and problem:**
+  - [features.py:41](code/features.py#L41): `LEGACY_FAMILIES` sounds old, but it is what we train on by default.
+  - [features.py:182](code/features.py#L182): each version of a Python file is parsed 5 times. It makes the features slower to build, but doesn't change them.
+  - [train_model.py:36](code/train_model.py#L36): all warnings are hidden, so we won't see it if training has a problem. The current text model did finish normally (6 steps of the 3,000 allowed).
+  - [run_osv_pipeline.py:69](code/run_osv_pipeline.py#L69): a relative path in `--zip` works only when you run from `research/code/`.
+  - [commit_analyzer.py:185](code/commit_analyzer.py#L185): the first half of the line can never run (`if False`).
+  - [understand_data.py](code/understand_data.py): a one-time script. `dataset_osv.log` already shows almost the same counts.
+- **Effect:** none on the results.
+- **Possible fix:** clean each one when we work on that file.
+
+### 38. No record of which features help
+- **Where:** [train_model.py:118](code/train_model.py#L118), `--families`, and [features.py:231](code/features.py#L231), `struct`
+- **Problem:** the help text says that `base,path` is "the best measured", but there are no scores for the other token families in the repo or its git history. That text is from 2026-11-17, before the current dataset was built. There are no separate scores for the four groups of `struct` either.
+- **Effect:** none on the results, but we don't know which features help and which only add work. What we do know (measured 2026-12-15 on unseen repos, at 1% false alarms): the words alone catch 17.0% of the fixes, `struct` alone 18.4%, and both together 21.1%.
+- **Possible fix:** train without one group at a time, compare the scores, and save them in the repo.
