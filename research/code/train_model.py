@@ -30,7 +30,9 @@ from sklearn.model_selection import GroupKFold
 from sklearn.preprocessing import MaxAbsScaler
 from scipy.sparse import hstack
 
+from feature_types import FeatureCache, StructFeatures
 from features import LEGACY_FAMILIES, commit_features, filter_text
+from model_types import FittedModels
 from my_logger import start_logging
 
 warnings.filterwarnings("ignore")
@@ -51,7 +53,7 @@ def _work(line):
     return r["sha"], r["repo"], r["label"], text, struct
 
 
-def load(path, cache):
+def load(path, cache) -> FeatureCache:
     """Stream the jsonl file, extract features in parallel, drop duplicate commits."""
     if os.path.exists(cache):
         return pickle.load(open(cache, "rb"))
@@ -63,15 +65,20 @@ def load(path, cache):
                 continue
             seen.add(sha)
             out.append((repo, label, text, struct))
-    data = {"y": np.array([o[1] for o in out]), "groups": np.array([o[0] for o in out]),
-            "text": [o[2] for o in out], "struct": [o[3] for o in out]}
+    data: FeatureCache = {
+        "y": np.array([o[1] for o in out]), 
+        "groups": np.array([o[0] for o in out]),
+        "text": [o[2] for o in out], 
+        "struct": [o[3] for o in out]
+    }
+
     pickle.dump(data, open(cache, "wb"))
     return data
 
 
-def fit_models(text_tr, st_tr, y_tr):
+def fit_models(text_tr: list[str], st_tr: list[StructFeatures], y_tr: np.ndarray) -> FittedModels:
     tf = TfidfVectorizer(token_pattern=r"\S+", lowercase=False, min_df=4, max_df=0.6, sublinear_tf=True,
-                         max_features=200_000)
+                        max_features=200_000)
     dv = DictVectorizer()
     sc = MaxAbsScaler()
     Xt = tf.fit_transform(text_tr)
@@ -133,19 +140,30 @@ def main():
     # which data and settings this run used, so two logs can be compared
     print(f"data: {a.data}\nfamilies: {','.join(fams)}  prior: {a.prior}")
 
-    d = load(a.data, a.cache)
-    d["text"] = [filter_text(t, fams) for t in d["text"]]
-    y, groups = d["y"], d["groups"]
+    features : FeatureCache = load(a.data, a.cache)
+    features["text"] = [filter_text(t, fams) for t in features["text"]]
+    y : np.ndarray = features["y"]
+    groups : np.ndarray = features["groups"]
     print(f"{len(y)} commits ({int(y.sum())} security / {int((1-y).sum())} ordinary) from {len(set(groups))} repos")
-
     oof = {k: np.zeros(len(y)) for k in ("lr", "gb", "ens")}
-    for k, (tr, te) in enumerate(GroupKFold(n_splits=5).split(np.zeros(len(y)), y, groups)):
-        m = fit_models([d["text"][i] for i in tr], [d["struct"][i] for i in tr], y[tr])
-        p_lr, p_gb, p = predict(m, [d["text"][i] for i in te], [d["struct"][i] for i in te])
-        oof["lr"][te], oof["gb"][te], oof["ens"][te] = p_lr, p_gb, p
-        print(f"  fold {k+1}: AUC ens = {roc_auc_score(y[te], p):.3f}", flush=True)
 
-    baseline = np.array([s.get("rule_total", 0.0) for s in d["struct"]])
+    for fold, (train, test) in enumerate(GroupKFold(n_splits=5).split(np.zeros(len(y)), y, groups)):
+        m = fit_models(
+            [features["text"][i] for i in train], 
+            [features["struct"][i] for i in train], 
+            y[train]
+        )
+
+        p_lr, p_gb, p = predict(
+            m,
+            [features["text"][i] for i in test],
+            [features["struct"][i] for i in test]
+        )
+        
+        oof["lr"][test], oof["gb"][test], oof["ens"][test] = p_lr, p_gb, p
+        print(f"  fold {fold+1}: AUC ens = {roc_auc_score(y[test], p):.3f}", flush=True)
+
+    baseline = np.array([s.get("rule_total", 0.0) for s in features["struct"]])
     print("\n=== repo-wise cross-validated results (unseen projects) ===")
     report("hand-written rules", y, baseline, a.prior)
     report("text model (LR)", y, oof["lr"], a.prior)
@@ -170,7 +188,7 @@ def main():
         print(f"{t:>8.3f}   {rec:>5.0%}    {fpr_:>8.0%}           {tp / max(1, tp + fp):>8.0%}"
               f"                {rec * a.prior / (rec * a.prior + fpr_ * (1 - a.prior)):>8.0%}")
 
-    m = fit_models(d["text"], d["struct"], y)
+    m = fit_models(features["text"], features["struct"], y)
     import joblib
     joblib.dump({"models": m, "thresholds": thresholds, "n_train": int(len(y)), "prior": a.prior,
                  "families": fams}, a.out)

@@ -31,7 +31,7 @@ import warnings
 from collections import Counter
 
 import security_patch_detector as spd
-from feature_types import StructFeatures
+from feature_types import StructFeatures, Tokens
 
 MAX_TEXT_CHARS = 60_000
 MAX_CTX_CHARS = 20_000
@@ -79,8 +79,8 @@ def filter_text(text: str, families) -> str:
     return " ".join(w for w in text.split() if w.startswith(prefixes))
 
 
-def _split_tokens(line: str, prefix: str) -> list[str]:
-    toks = []
+def _split_tokens(line: str, prefix: str) -> Tokens:
+    toks: Tokens = []
     for w in _WHOLE.findall(line):
         toks.append(prefix + w.lower())
         for part in w.replace(".", "_").split("_"):
@@ -133,8 +133,8 @@ def _shapes(tree) -> Counter:
     return c
 
 
-def _delta_tokens(before: Counter, after: Counter, prefix: str, lower: bool = False, repeat: int = 3) -> list[str]:
-    out = []
+def _delta_tokens(before: Counter, after: Counter, prefix: str, lower: bool = False, repeat: int = 3) -> Tokens:
+    out: Tokens = []
     for k in set(before) | set(after):
         d = after.get(k, 0) - before.get(k, 0)
         if d:
@@ -146,7 +146,7 @@ def _delta_tokens(before: Counter, after: Counter, prefix: str, lower: bool = Fa
 def commit_features(files: list[dict], families=None) -> tuple[str, StructFeatures]:
     """files: [{'path','before','after'}, ...]  ->  (text_document, struct_features).
     `families`: restrict the text to these families (default: keep everything)."""
-    toks: list[str] = []
+    toks: Tokens = []
     struct: Counter = Counter()
     added_total = removed_total = regions_total = 0
     chars = ctx_chars = 0

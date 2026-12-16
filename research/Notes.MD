@@ -57,7 +57,7 @@ doc docs example examples change changes changelog news license readme
 -----------------------------------------------------------------------------------
 Model training:
 
-- Find optimal C
+- Find optimal C. It is esspeicaly important since we have more features than rows. 28,848
 - Try to add "fix catgory" as another parameter:
     - Network, Physical, Local, UI, Auth....
 
@@ -70,6 +70,8 @@ Model training:
 - Is choosing a different ratio (prior) of fix to ordinary yields a different 
 TF-IDF table, or is it staying the same? How does this affect the model? Is TF-IDF table created against all documents, just positives, just negatives... It might be beneficial to build IDF in relation the documents in the opposite label. Otherwise, important words that appear a lot in security fixes might get a lower score while they are unique to security fixes because they appear in many security fixes.
 
+Answer: The IDF is calculated on all the training rows, fixes and ordinary commits together. The model can mostly make up for a low idf with a bigger weight, but not exactly: each commit is divided by its own length, and the idf is part of that length. The effect is biggest in short commits. Also, training penalizes big weights. Solutions exists: Delta TF-IDF and NB-SVM
+
 - How does the model behaves using only struct vs only text?
 
 - Do we train on comments in the code? they might contains commit description...
@@ -79,3 +81,10 @@ TF-IDF table, or is it staying the same? How does this affect the model? Is TF-I
 - Commit_features d_isinstance and d_imports add almost nothing new in relation to kinds section
 
 - Measure each part: train without one struct group at a time, then with each unused token family added. That shows which parts of step 4 are worth keeping.
+
+
+- 39. Words from a single project get a column - Look into it, it sounds really important.
+
+- Should log features creation numbers and columns number. Need to be able to compare how many conlumn we get with different filters (min_df, max_df)
+
+- How many files of each file extenstions (.py, .c) there are in the dataset? 

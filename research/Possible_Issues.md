@@ -1,6 +1,6 @@
 # Possible issues
-
-Fragile places found while reading the code, kept for later review. Nothing here has been fixed, and some entries may turn out not to need a fix.
+Checks made by Claude - needs human review. Do not take this as granted.
+Fragile places found while reading the code, kept for later review. Nothing here has been fixed, and some entries may turn out not to need a fix. 
 
 **Priority:**
 - *High* = affects the current flow: a normal run today (`base,path` tokens, current dataset) gives different data or features because of it.
@@ -129,6 +129,12 @@ Sorted by when each issue starts to matter:
 - **Problem:** the kinds of changed lines (`A:if`, `A:os` and the others) are found by searching the text of each line, not from the syntax tree. A docstring line such as `if the path is empty, return None` counts as `if` and as `os`.
 - **Effect:** some of these counts are too high. We haven't counted how many commits this changes.
 - **Possible fix:** for Python files that can be parsed, count the tree's nodes that are on changed lines, and keep the text search for all other files.
+
+### 39. Words from a single project get a column
+- **Where:** [train_model.py:79](code/train_model.py#L79), `min_df=4` in `fit_models`
+- **Problem:** `min_df` counts commits, not repos. A repo can have up to 36 commits, so a name that only one project uses, such as `A:` or `P:` with a project's own name, easily passes the limit of 4. This is the general case of issue 1, which is only about `P:`.
+- **Effect:** 2,366 of the 33,339 columns (7%) come from one repo only: 1,087 `P:`, 858 `A:` and 421 `R:`. They can't help on other projects. We haven't measured whether they hurt.
+- **Possible fix:** keep only words that appear in at least 2 or 3 repos, and compare the scores.
 
 ## Low
 

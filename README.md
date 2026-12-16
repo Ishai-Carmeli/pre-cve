@@ -40,7 +40,7 @@ Setup and commands: [research/README.md](research/README.md).
 Tracked in `research/code/Notes.MD`. The main ones:
 - **Ordinary commits are unverified.** Fixes that OSV knows are never picked as ordinary commits (`check_labels.py` finds 0 in the current dataset), but silent fixes that OSV doesn't know can still be among them.
 - **Weak evidence.** 69% of the fix rows rest only on a `web_ref` link (any link to a commit, not one marked as the fix). How many of those are not the actual fix is unknown.
-- **Near-duplicates.** Backports (cherry-picks) of one fix appear as separate rows, so train/test must be split by repo.
+- **Near-duplicates.** Backports (cherry-picks) of one fix appear as separate rows, so train/test must be split by repo. also if some redis commits were in training and others in the test, the model could recognize redis's own names instead of learning what a fix looks like. So a repo is never divided between training and test.
 - **Dates.** `commit_date` is not when the fix landed on main, so lead time (`published − commit_date`) is approximate.
 - **Filters.** Code files named `news.py`, `changes.py`, `license.py`, … are dropped as documentation.
 
