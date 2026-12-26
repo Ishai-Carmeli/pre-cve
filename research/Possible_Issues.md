@@ -136,6 +136,24 @@ Sorted by when each issue starts to matter:
 - **Effect:** 2,366 of the 33,339 columns (7%) come from one repo only: 1,087 `P:`, 858 `A:` and 421 `R:`. They can't help on other projects. We haven't measured whether they hurt.
 - **Possible fix:** keep only words that appear in at least 2 or 3 repos, and compare the scores.
 
+### 40. `struct` columns have no minimum number of commits
+- **Where:** [train_model.py:85](code/train_model.py#L85), `dv.fit_transform` in `fit_models`
+- **Problem:** `text` drops a word that appears in fewer than 4 commits (`min_df=4`), but `struct` has no such limit. Any name in any training commit becomes a column, even if only one commit has it.
+- **Effect:** in round 1 of the cross-validation (6,048 training commits), 7 of the 92 `struct` columns are nonzero in fewer than 4 commits: `rule:cookie-flags`, `rule:txt-eval` and `rule:txt-weak-hash` in 1 each, and `rule:autoescape`, `rule:jwt-verify-kw`, `rule:sql-parameterized` and `rule:txt-path` in 3 each. A weight learned from 1 to 3 commits mostly describes those commits. The effect on the scores is probably small, and we haven't measured it. The tree model has the opposite problem: each side of a split needs at least 20 commits (`min_samples_leaf`, a scikit-learn default), so in the saved model it can never use 14 rule columns that are nonzero in fewer than 20 commits. Those rules reach it only through `rule_total`.
+- **Possible fix:** drop `struct` columns that are nonzero in fewer than 4 training commits, or merge rare rules into `rule_total` only, and compare the scores.
+
+### 41. The same change is in the dataset more than once
+- **Where:** [train_model.py:64](code/train_model.py#L64), `if sha in seen` in `load`
+- **Problem:** duplicates are found by `sha` only. When a project applies the same fix to several branches, each copy has its own `sha`, so all of them stay. For example, `jupyter-server/jupyter-scheduler` has three copies of the fix that adds `@authenticated` to one function.
+- **Effect:** 344 of the 7,560 commits (147 groups) have exactly the same `text` and `struct` as another commit, so 197 rows are repeats, and 108 of those are fixes. A few may be different changes that only look the same, such as version bumps. A repeated commit counts 2 to 6 times in training and in the scores. In 9 groups (28 commits) the same features are labeled both fix and ordinary. In 3 groups the copies are in different repos, so one can be in training and the other in the test.
+- **Possible fix:** keep one commit for each identical `text` and `struct`, decide which label wins when they disagree, and compare the scores.
+
+### 42. Some fixes name the vulnerability in the code
+- **Where:** [features.py:160](code/features.py#L160), `commit_features` (`A:` tokens)
+- **Problem:** some fixes write the advisory's id in the lines they add, for example `# See CVE-2014-3539.`. The model learns those words. This is a special case of issue 19, but here the word gives away the answer.
+- **Effect:** 84 fixes (3.3%) and only 1 ordinary commit add a line with a `GHSA-` or `CVE-` id. `A:ghsa` is in 58 commits, all of them fixes, with a weight of +1.44. `A:cve` is in 41 commits, 38 of them fixes, with a weight of +1.42. Each of these words adds only about 0.1 to a commit's sum, so the effect on the scores is probably small, and we haven't measured it. A silent fix won't have these words.
+- **Possible fix:** remove advisory ids and the words `cve` and `ghsa` from the text, and compare the scores.
+
 ## Low
 
 ### 7. An old feature cache is reused without a warning

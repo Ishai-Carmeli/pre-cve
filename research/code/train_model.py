@@ -148,7 +148,7 @@ def main():
     oof = {k: np.zeros(len(y)) for k in ("lr", "gb", "ens")}
 
     for fold, (train, test) in enumerate(GroupKFold(n_splits=5).split(np.zeros(len(y)), y, groups)):
-        m = fit_models(
+        m : FittedModels = fit_models(
             [features["text"][i] for i in train], 
             [features["struct"][i] for i in train], 
             y[train]
