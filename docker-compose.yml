@@ -1,0 +1,13 @@
+services:
+  precve:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: precve-research
+    working_dir: /workspace/research/code
+    volumes:
+      # The whole repository, so code, .git and the outputs in research/osv_run stay on your computer.
+      - .:/workspace
+    stdin_open: true
+    tty: true
+    command: sleep infinity

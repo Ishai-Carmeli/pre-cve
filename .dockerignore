@@ -1,0 +1,7 @@
+.git
+**/__pycache__
+**/.venv
+research/osv_run
+**/*.joblib
+**/*.pkl
+**/*.jsonl*
