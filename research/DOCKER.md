@@ -16,10 +16,10 @@ docker compose build
 3. Check the container:
 
 ```powershell
-docker compose run --rm precve python --version
-docker compose run --rm precve python -c "import sklearn; print(sklearn.__version__)"
-docker compose run --rm precve git status --short
-docker compose run --rm precve python run_osv_pipeline.py --help
+docker compose run --rm research python --version
+docker compose run --rm research python -c "import sklearn; print(sklearn.__version__)"
+docker compose run --rm research git status --short
+docker compose run --rm research python run_osv_pipeline.py --help
 ```
 
 Expected: Python 3.13, scikit-learn 1.9.1, the same `git status` as on Windows, and the help text.
@@ -31,7 +31,7 @@ Docker Desktop must be running. Run all commands from the repository root.
 Open a shell in the container (type `exit` to leave; the container is then removed):
 
 ```powershell
-docker compose run --rm precve bash
+docker compose run --rm research bash
 ```
 
 You start in `/workspace/research/code`. Run things as described in `research/README.md`; the packages are already
@@ -40,13 +40,13 @@ installed.
 Run one command without opening a shell:
 
 ```powershell
-docker compose run --rm precve python run_osv_pipeline.py --help
+docker compose run --rm research python run_osv_pipeline.py --help
 ```
 
 A small trial run of the pipeline (it downloads data and takes a while):
 
 ```powershell
-docker compose run --rm precve python run_osv_pipeline.py --max-repos 10 --workdir ../trial_run
+docker compose run --rm research python run_osv_pipeline.py --max-repos 10 --workdir ../trial_run
 ```
 
 The trial writes to `research/trial_run/`, so it doesn't replace the model and logs in `research/osv_run/`, the default
@@ -58,7 +58,7 @@ Useful if you want several terminals in the same container:
 
 ```powershell
 docker compose up -d
-docker compose exec precve bash
+docker compose exec research bash
 ```
 
 ## Stop and clean up
@@ -75,7 +75,8 @@ Also delete the image, to free about 900 MB (the next use builds it again):
 docker compose down --rmi all
 ```
 
-Neither command deletes your code or `research/osv_run/`.
+Neither command deletes your code, `research/osv_run/` or your Claude Code login and conversations, which are in the
+Docker volume `claude-config`. Adding `-v` to `docker compose down` does delete that volume.
 
 ## VS Code
 

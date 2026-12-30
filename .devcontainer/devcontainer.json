@@ -1,7 +1,7 @@
 {
   "name": "PreCVE research",
   "dockerComposeFile": ["../docker-compose.yml"],
-  "service": "precve",
+  "service": "research",
   "workspaceFolder": "/workspace",
   "customizations": {
     "vscode": {

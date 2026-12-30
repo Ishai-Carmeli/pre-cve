@@ -1,5 +1,5 @@
 services:
-  precve:
+  research:
     build:
       context: .
       dockerfile: research/Dockerfile
@@ -8,6 +8,12 @@ services:
     volumes:
       # The whole repository, so code, .git and the outputs in research/osv_run stay on your computer.
       - .:/workspace
+      - claude-config:/root/.claude
+    environment:
+      CLAUDE_CONFIG_DIR: /root/.claude
     stdin_open: true
     tty: true
     command: sleep infinity
+
+volumes:
+  claude-config:
