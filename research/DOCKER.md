@@ -1,7 +1,7 @@
 # Working in a container (Windows 10/11, PowerShell)
 
-The container holds Python 3.13, git and the pinned packages from `research/code/requirements-lock.txt`
-(without `pywin32`, which exists only on Windows). Your files stay on your computer; the container only runs them.
+The container holds Python 3.13, git and the pinned packages from `research/code/requirements-lock.txt`.
+Your files stay on your computer; the container only runs them.
 
 ## Setup (once)
 
@@ -9,7 +9,7 @@ The container holds Python 3.13, git and the pinned packages from `research/code
 2. Open PowerShell in the repository root (the folder that contains `docker-compose.yml`) and build the image:
 
 ```powershell
-cd "$HOME\Documents\PROJECT\pre-cve"
+cd "<path to the repository>"
 docker compose build
 ```
 
@@ -34,8 +34,8 @@ Open a shell in the container (type `exit` to leave; the container is then remov
 docker compose run --rm precve bash
 ```
 
-You start in `/workspace/research/code`. Run things as described in `research/README.md`, but skip its virtual
-environment setup: the packages are already installed.
+You start in `/workspace/research/code`. Run things as described in `research/README.md`; the packages are already
+installed.
 
 Run one command without opening a shell:
 
@@ -46,10 +46,11 @@ docker compose run --rm precve python run_osv_pipeline.py --help
 A small trial run of the pipeline (it downloads data and takes a while):
 
 ```powershell
-docker compose run --rm precve python run_osv_pipeline.py --max-repos 5
+docker compose run --rm precve python run_osv_pipeline.py --max-repos 10 --workdir ../trial_run
 ```
 
-Outputs go to `research/osv_run/` on your computer, so they survive after the container is removed.
+The trial writes to `research/trial_run/`, so it doesn't replace the model and logs in `research/osv_run/`, the default
+folder. Both folders are on your computer, so they survive after the container is removed.
 
 ### Keeping one container running
 
@@ -87,7 +88,7 @@ code --install-extension ms-vscode-remote.remote-containers
 2. Open the repository root:
 
 ```powershell
-cd "$HOME\Documents\PROJECT\pre-cve"
+cd "<path to the repository>"
 code .
 ```
 

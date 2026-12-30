@@ -22,7 +22,7 @@ All outputs go to `research/osv_run/`.
 
 **Dataset** (OSV records of 2026-11-17, built 2026-12-02): 7,560 commits from 930 projects, 2,524 of them security fixes and 5,036 ordinary commits. Each row is one commit: its message, the code before and after, and for fixes the advisory they fix.
 
-**First results**, tested by repository: the model is always scored on projects it never saw during training (5-fold cross-validation).
+**First results**, tested by repository: the model is always scored on repositories it never saw during training (5-fold cross-validation). One exception: 17 projects (4.5% of the commits) appear under two repository names, one in training and the other in the test, so the scores may look a little better than they are. We haven't measured by how much.
 
 | | AUC | Fixes caught at 1% false alarms | at 5% false alarms |
 |---|---:|---:|---:|
@@ -37,10 +37,10 @@ Setup and commands: [research/README.md](research/README.md).
 
 ## Known issues
 
-Tracked in `research/code/Notes.MD`. The main ones:
+Tracked in [research/Possible_Issues.md](research/Possible_Issues.md) and [research/Notes.MD](research/Notes.MD). The main ones:
 - **Ordinary commits are unverified.** Fixes that OSV knows are never picked as ordinary commits (`check_labels.py` finds 0 in the current dataset), but silent fixes that OSV doesn't know can still be among them.
 - **Weak evidence.** 69% of the fix rows rest only on a `web_ref` link (any link to a commit, not one marked as the fix). How many of those are not the actual fix is unknown.
-- **Near-duplicates.** Backports (cherry-picks) of one fix appear as separate rows, so train/test must be split by repo. also if some redis commits were in training and others in the test, the model could recognize redis's own names instead of learning what a fix looks like. So a repo is never divided between training and test.
+- **Near-duplicates.** Backports (cherry-picks) of one fix appear as separate rows, so train/test must be split by repo. Also, if some redis commits were in training and others in the test, the model could recognize redis's own names instead of learning what a fix looks like. So a repo is never divided between training and test. The split uses the repo's name, so a project with two names can still be in both.
 - **Dates.** `commit_date` is not when the fix landed on main, so lead time (`published − commit_date`) is approximate.
 - **Filters.** Code files named `news.py`, `changes.py`, `license.py`, … are dropped as documentation.
 
@@ -51,7 +51,10 @@ Open question: the first model is trained on this OSV dataset; whether PySecDB (
 ```
 research/
   README.md          how to set up and run
-  code/              scripts, notes (Notes.MD)
-  osv_run/           data: OSV records, dataset, log, fix list (not in git)
+  DOCKER.md          how to set up and use the Docker container
+  code/              scripts, and notes on the features and the OSV format
+  osv_run/           data: OSV records, dataset, model, logs, fix list (not in git)
+  Possible_Issues.md known issues in the code
+  Notes.MD           notes and open questions
   Tasks.md           current tasks
 ```

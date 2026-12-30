@@ -1,6 +1,6 @@
 # Possible issues
 Checks made by Claude - needs human review. Do not take this as granted.
-Fragile places found while reading the code, kept for later review. Nothing here has been fixed, and some entries may turn out not to need a fix. 
+Fragile places found while reading the code, kept for later review. Nothing here has been fixed unless its title says so, and some entries may turn out not to need a fix. 
 
 **Priority:**
 - *High* = affects the current flow: a normal run today (`base,path` tokens, current dataset) gives different data or features because of it.
@@ -182,7 +182,7 @@ Sorted by when each issue starts to matter:
 
 ### 13. Different file limits in the dataset and in the analyzer
 - **Where:** [commit_analyzer.py:66](code/commit_analyzer.py#L66), `MAX_FILE_BYTES` and `MAX_SOURCE_FILES`; [build_dataset_osv.py:69](code/build_dataset_osv.py#L69), `MAX_FILE` and `MAX_FILES`
-- **Problem:** the dataset keeps at most 15 files per commit, up to 120,000 characters each. `commit_analyzer.py` gives the model up to 40 files, up to 400,000 characters each. `research/README.md` says both filter exactly the same files, but only the filters by file name are shared.
+- **Problem:** the dataset keeps at most 15 files per commit, up to 120,000 characters each. `commit_analyzer.py` gives the model up to 40 files, up to 400,000 characters each. The description at the top of `build_dataset_osv.py` says both filter exactly the same files, but only the filters by file name are shared.
 - **Effect:** none today, because the analyzer isn't part of training. When we use the model through it, large commits will look different from the ones the model learned from.
 - **Possible fix:** use the same limits in both files.
 
@@ -246,11 +246,11 @@ Sorted by when each issue starts to matter:
 - **Effect:** none today.
 - **Possible fix:** write to a temporary file and rename it at the end, as `download_osv.py` does with the zip.
 
-### 30. The lock file works only on Windows
+### 30. The lock file works only on Windows (fixed 2026-12-30)
 - **Where:** [requirements-lock.txt](code/requirements-lock.txt)
 - **Problem:** it includes `pywin32`, which exists only for Windows, so installing from it fails on Linux and Mac. 44 of its 60 packages aren't needed by `requirements.txt`, for example the web server `uvicorn`; they look like leftovers from Semgrep. The file is also saved as UTF-16, so git treats it as binary and can't show its changes.
 - **Effect:** none on Windows. It will matter for Docker, or for a teammate on Linux or Mac.
-- **Possible fix:** create it again in a clean environment and save it as UTF-8.
+- **Fix:** the file now has only the 16 packages that `requirements.txt` needs, with the same versions, saved as UTF-8. `colorama` is installed only on Windows. Installing it was tested on Linux, but not yet on Windows or Mac.
 
 ### 31. Some files and functions do too many things
 - **Where:** [security_patch_detector.py](code/security_patch_detector.py) (1,104 lines), `main` in [build_dataset_osv.py:413](code/build_dataset_osv.py#L413) (133 lines), `commit_features` in [features.py:131](code/features.py#L131) (103 lines), `main` in [train_model.py:108](code/train_model.py#L108) (77 lines)
@@ -260,13 +260,8 @@ Sorted by when each issue starts to matter:
 
 ### 32. Docs that are out of date
 - **Where and problem:**
-  - `README.md`, lines 40 and 54: `Notes.MD` is now in `research/`, not in `research/code/`.
-  - `README.md`, line 47: PySecDB is still an open question there, but it was ruled out on 2026-12-04 because of its license.
-  - `README.md`, line 25: "projects it never saw" isn't fully true (issue 11).
-  - `research/README.md`, line 28, and `build_dataset_osv.py`, line 31: training and use don't filter "exactly the same files" (issue 13).
-  - `research/README.md`, line 108, and `Notes.MD`, line 28: commit `d35cdec` isn't in the git history any more. The same change is now `c2abc37`.
-  - `research/README.md`, line 139: 72% of the fix rows rest only on a `web_ref` link. In the current dataset it's 69%.
-  - `research/README.md` doesn't say that `tensorflow/tensorflow` and `pytorch/pytorch` are skipped by default (`--skip`).
+  - `build_dataset_osv.py`, line 31: training and use don't filter "exactly the same files" (issue 13).
+  - `Notes.MD`, line 28: commit `d35cdec` isn't in the git history any more. The same change is now `c2abc37`.
   - `requirements.txt`, `build_dataset_osv.py` and `download_osv.py` mention `build_dataset.py`, which isn't in the repo.
 - **Effect:** none on the results, but they can mislead a reader.
 - **Possible fix:** correct them all at once.
@@ -287,3 +282,9 @@ Sorted by when each issue starts to matter:
 - **Problem:** the help text says that `base,path` is "the best measured", but there are no scores for the other token families in the repo or its git history. That text is from 2026-11-17, before the current dataset was built. There are no separate scores for the four groups of `struct` either.
 - **Effect:** none on the results, but we don't know which features help and which only add work. What we do know (measured 2026-12-15 on unseen repos, at 1% false alarms): the words alone catch 17.0% of the fixes, `struct` alone 18.4%, and both together 21.1%.
 - **Possible fix:** train without one group at a time, compare the scores, and save them in the repo.
+
+### 43. A new OSV download changes which repos are picked
+- **Where:** [build_dataset_osv.py:487](code/build_dataset_osv.py#L487), `random.Random(a.seed).shuffle(repos)` in `main`
+- **Problem:** `--max-repos` and `--offset` take repos from a shuffled list. The seed is fixed, but one new repo in OSV gives a completely different order, so the same command picks other repos after a new download.
+- **Effect:** none on a full run, which uses all the repos. Two trials with `--max-repos 10` on 2026-12-30, from two downloads, shared only `onionshare/onionshare`. It matters for a hold-out set (issue 26): with `--offset 900` on the download of 2026-12-30, 208 of the 265 repos are among the first 900 of the download of 2026-11-17, so a model trained on those has already seen them.
+- **Possible fix:** order the repos by a hash of their name, so a new repo doesn't move the others, or save the list of hold-out repos in a file.
