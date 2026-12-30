@@ -6,7 +6,7 @@ The container holds Python 3.13, git and the pinned packages from `research/code
 ## Setup (once)
 
 1. Install Docker Desktop with the WSL2 backend (the only option on Windows Home), then start it.
-2. Open PowerShell in the repository root (the folder that contains `Dockerfile`) and build the image:
+2. Open PowerShell in the repository root (the folder that contains `docker-compose.yml`) and build the image:
 
 ```powershell
 cd "$HOME\Documents\PROJECT\pre-cve"
@@ -98,7 +98,7 @@ The editor and terminal then run inside the container. The window opens at `/wor
 
 ## Notes
 
-- Rebuild (`docker compose build`) after changing `requirements-lock.txt` or `Dockerfile`.
+- Rebuild (`docker compose build`) after changing `requirements-lock.txt` or `research/Dockerfile`.
   In VS Code, use **Dev Containers: Rebuild Container**.
 - The image has no virtual environment, because the container itself is the isolated environment.
 - Git line endings: Windows checks files out with CRLF. Inside the container, `core.autocrlf=input` is set for

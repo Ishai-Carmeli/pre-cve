@@ -2,7 +2,7 @@ services:
   precve:
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: research/Dockerfile
     image: precve-research
     working_dir: /workspace/research/code
     volumes:
