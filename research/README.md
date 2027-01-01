@@ -7,7 +7,7 @@ How to set up the environment, build the dataset from the [OSV](https://osv.dev)
 | `code/run_osv_pipeline.py` | **Entry point.** Runs the three steps below in order |
 | `code/download_osv.py` | Step 1: downloads OSV's `PyPI/all.zip` and extracts it to JSON files (one record per file) |
 | `code/build_dataset_osv.py` | Step 2: reads the OSV records, fetches the code from GitHub and builds `dataset_osv.jsonl` |
-| `code/dataset_statistics.py` | Prints the statistics of a dataset build: what was found in the OSV records, what failed, and the disk space used |
+| `code/dataset_statistics.py` | Prints the statistics of a dataset build: what was found in the OSV records, what failed, the disk space used, and a check of the labels |
 | `code/train_model.py` | Step 3: cross-validation and training; writes `model_osv.joblib` |
 | `code/git_service.py` | Everything that runs git: downloads commits from GitHub and reads the code files they changed |
 | `code/file_rules.py` | Which files of a commit the model sees: the filters by name and the size limits |
@@ -15,7 +15,6 @@ How to set up the environment, build the dataset from the [OSV](https://osv.dev)
 | `code/commit_filter.py` | Uses the trained model: decides if a commit should be skipped or forwarded to a stronger model |
 | `code/cli.py` | The commands and their options. For now only `check`, which decides about one commit on GitHub |
 | `code/command_handlers.py` | One function for each command in `cli.py`: calls the other files and prints the result |
-| `code/check_labels.py` | Checks a built dataset: ordinary rows that are known fixes, and how strong the evidence behind the fix rows is |
 | `osv_run/` | All data and outputs, kept apart from the code (not in git) |
 
 `run_osv_pipeline.py` only launches the other three scripts with the right paths and flags. Each of them can also be run on its own (see "Running step by step"); both ways produce the same files in `osv_run/`.
@@ -87,10 +86,8 @@ python download_osv.py
 # Step 2: dataset. Reads and writes ../osv_run/ by default (another folder: --workdir)
 # statistics only, no git
 python build_dataset_osv.py --dry-run
-# the full run, with a log file and the fix list
+# the full run, with a log file and the fix list. It ends with a check of the labels
 python build_dataset_osv.py --log --dump-fixes
-# check the labels of the built dataset (needs fixes_osv.json from --dump-fixes)
-python check_labels.py
 
 # Step 3: training. Reads ../osv_run/dataset_osv.jsonl, writes features_osv.pkl and model_osv.joblib next to it
 # (--log: also train_osv.log)
@@ -158,7 +155,7 @@ Extra fields that training ignores: every row has `commit_date` and `author_date
 ## Limitations to be aware of
 - The "ordinary" commits are not verified, and some of them may be silent fixes that OSV does not know.
 - With `--strict`, `web_ref` links are ignored while the records are read, so a fix known only through a `web_ref` link is not protected: it can be picked as an ordinary commit.
-- Most fix rows rest only on a `web_ref` link (69% in the current dataset; `check_labels.py` shows the split), and some of those links may point to a commit that is not the actual fix.
+- Most fix rows rest only on a `web_ref` link (69% in the current dataset; the end of `dataset_osv.log` shows the split), and some of those links may point to a commit that is not the actual fix.
 - A record without a commit link cannot be used, and a link with a short sha that cannot be completed is dropped (statistics are printed at the start of the run).
 - Repos that were deleted or became private are skipped. Results change slightly between runs because OSV and GitHub change.
 - If you change dataset parameters (for example `--strict` or `--depth`) on an existing folder, the old dataset and the `.done` file stay. To start from scratch, use a new `--workdir`.

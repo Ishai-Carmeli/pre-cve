@@ -1,5 +1,5 @@
 """
-dataset_types.py - names for the data shapes used by build_dataset_osv.py and check_labels.py.
+dataset_types.py - names for the data shapes used by build_dataset_osv.py and dataset_statistics.py.
 
 Type hints only: Python ignores them when the scripts run. VS Code uses them to show what a variable
 holds when you hover over it.
@@ -14,6 +14,8 @@ OsvRecord = dict[str, Any]
 
 # where a link to a fix commit was found
 Evidence = Literal["git_range", "fix_ref", "web_ref"]
+# strongest evidence first: a GIT range is the most reliable link to a fix commit, a generic web link the least
+EVIDENCE_ORDER: tuple[Evidence, ...] = ("git_range", "fix_ref", "web_ref")
 
 # (repo "owner/name", sha, evidence): one fix-commit link in a record
 FixLink = tuple[str, str, Evidence]
@@ -107,10 +109,6 @@ class DatasetRow(TypedDict):
     # earliest advisory date
     published: NotRequired[str | None]
     evidence: NotRequired[list[Evidence]]
-
-
-# the fix list written by --dump-fixes (fixes_osv.json): repo "owner/name" -> {sha: main advisory ID}
-FixList = dict[str, dict[str, str]]
 
 
 RepoStats = Counter[str]

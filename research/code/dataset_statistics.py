@@ -4,13 +4,16 @@ changes the dataset.
 
     print_osv_statistics(...)  ->  the first part of dataset_osv.log: what was found in the OSV records
     print_build_summary(...)   ->  the last part: how many commits were taken, what failed, and the disk space used
+    print_dataset_check(...)   ->  after that: whether the labels of the finished dataset can be trusted
 """
 from __future__ import annotations
 
+import json
 import os
 import tempfile
+from collections import Counter
 
-from dataset_types import EvidenceCounts, Fixes, MalStats, OsvStats, RepoStats
+from dataset_types import EVIDENCE_ORDER, DatasetRow, EvidenceCounts, Fixes, MalStats, OsvStats, RepoStats
 
 
 def folder_size(path: str) -> int:
@@ -76,3 +79,45 @@ def print_build_summary(total: RepoStats, finished_repos: int, largest_size: int
     print(f"      temp git data: {format_size(total['tmp_bytes'])} in total, {format_size(average_size)} per repo "
           f"on average, largest: {format_size(largest_size)} ({largest_repo or '-'})")
     print(f"      dataset file: {dataset_size}")
+
+
+def print_dataset_check(dataset_path: str, fixes: Fixes) -> None:
+    """Check the labels of the whole dataset file, including rows from earlier runs: how many ordinary rows
+    (label 0) are really known fixes (all three counts should be 0), and how strong the evidence behind the
+    fix rows (label 1) is. `fixes` are all the known fix commits, from the OSV records."""
+    fix_rows: set[tuple[str, str]] = set()
+    ordinary_rows: list[tuple[str, str]] = []
+    evidence_counts: EvidenceCounts = Counter()
+    with open(dataset_path, encoding="utf-8") as dataset:
+        for line in dataset:
+            row: DatasetRow = json.loads(line)
+            if row["label"] == 0:
+                ordinary_rows.append((row["repo"], row["sha"]))
+                continue
+            fix_rows.add((row["repo"], row["sha"]))
+            row_evidence = row.get("evidence", [])
+            # a row without evidence counts as the weakest one
+            strongest = next((evidence for evidence in EVIDENCE_ORDER if evidence in row_evidence), EVIDENCE_ORDER[-1])
+            evidence_counts[strongest] += 1
+
+    fixes_of_any_repo = {sha for repo_fixes in fixes.values() for sha in repo_fixes}
+    with_both_labels = 0
+    only_ordinary = 0
+    fix_of_another_repo = 0
+    for repo, sha in ordinary_rows:
+        if sha in fixes.get(repo, {}):
+            if (repo, sha) in fix_rows:
+                with_both_labels += 1
+            else:
+                only_ordinary += 1
+        elif sha in fixes_of_any_repo:
+            fix_of_another_repo += 1
+
+    print("label-0 rows that are known fixes:")
+    print(f"  also a label-1 row : {with_both_labels}   (train_model.py keeps the label-1 row: it is written first)")
+    print(f"  only label 0       : {only_ordinary}   (train_model.py learns these fixes as ordinary commits)")
+    print(f"  fix of another repo: {fix_of_another_repo}")
+    print("label-1 rows by strongest evidence:")
+    for evidence in EVIDENCE_ORDER:
+        count = evidence_counts[evidence]
+        print(f"  {evidence:<19}: {count}   ({count / max(1, evidence_counts.total()):.0%})")

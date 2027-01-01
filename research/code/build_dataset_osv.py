@@ -49,8 +49,9 @@ import threading
 from collections import Counter
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 
-from dataset_statistics import folder_size, format_size, print_build_summary, print_osv_statistics
-from dataset_types import (DatasetRow, Evidence, EvidenceCounts, FixInfo, FixLink, Fixes, MalStats,
+from dataset_statistics import (folder_size, format_size, print_build_summary, print_dataset_check,
+                                print_osv_statistics)
+from dataset_types import (EVIDENCE_ORDER, DatasetRow, Evidence, EvidenceCounts, FixInfo, FixLink, Fixes, MalStats,
                            OsvRecord, OsvStats, RepoFixes, RepoResult, RepoStats)
 from git_service import (create_temp_repo, delete_temp_repo, fetch_commit, is_repo_unavailable, list_earlier_commits,
                          parse_commit_link, parse_repo_link, read_code_files, read_commit)
@@ -188,10 +189,6 @@ def collect_fixes(osv_dir: str, strict: bool = False, any_ecosystem: bool = Fals
         if not shas:
             del fixes[repo]
     return fixes, st
-
-
-# strongest evidence first: a GIT range is the most reliable link to a fix commit, a generic web link the least
-EVIDENCE_ORDER: tuple[Evidence, ...] = ("git_range", "fix_ref", "web_ref")
 
 
 def evidence_rank(info: FixInfo) -> int:
@@ -426,6 +423,8 @@ def main() -> None:
         sys.exit(130)
     ex.shutdown()
     print_build_summary(total, n, biggest[0], biggest[1], a.out)
+    if os.path.exists(a.out):
+        print_dataset_check(a.out, fixes)
     # cache and model next to the dataset (run_osv_pipeline.py passes --out but not --workdir)
     data_dir = os.path.dirname(os.path.abspath(a.out))
     print(f"next: python train_model.py --data {a.out} --cache {os.path.join(data_dir, 'features_osv.pkl')} "
