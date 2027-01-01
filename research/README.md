@@ -7,6 +7,7 @@ How to set up the environment, build the dataset from the [OSV](https://osv.dev)
 | `code/run_osv_pipeline.py` | **Entry point.** Runs the three steps below in order |
 | `code/download_osv.py` | Step 1: downloads OSV's `PyPI/all.zip` and extracts it to JSON files (one record per file) |
 | `code/build_dataset_osv.py` | Step 2: reads the OSV records, fetches the code from GitHub and builds `dataset_osv.jsonl` |
+| `code/dataset_statistics.py` | Prints the statistics of a dataset build: what was found in the OSV records, what failed, and the disk space used |
 | `code/train_model.py` | Step 3: cross-validation and training; writes `model_osv.joblib` |
 | `code/git_service.py` | Everything that runs git: downloads commits from GitHub and reads the code files they changed |
 | `code/file_rules.py` | Which files of a commit the model sees: the filters by name and the size limits |

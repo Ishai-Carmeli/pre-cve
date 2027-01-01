@@ -45,11 +45,11 @@ import os
 import random
 import re
 import sys
-import tempfile
 import threading
 from collections import Counter
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 
+from dataset_statistics import folder_size, format_size, print_build_summary, print_osv_statistics
 from dataset_types import (DatasetRow, Evidence, EvidenceCounts, FixInfo, FixLink, Fixes, MalStats,
                            OsvRecord, OsvStats, RepoFixes, RepoResult, RepoStats)
 from git_service import (create_temp_repo, delete_temp_repo, fetch_commit, is_repo_unavailable, list_earlier_commits,
@@ -110,6 +110,17 @@ def repos_in(rec: OsvRecord) -> set[str]:
     return {repo for repo in map(parse_repo_link, urls) if repo is not None}
 
 
+def count_malware_record(rec: OsvRecord, stats: OsvStats, malware: MalStats) -> None:
+    """Add one malware (MAL-) record to the statistics: does it mention a GitHub repo, and would it have been
+    taken as a fix commit without the MAL filter?"""
+    repos = repos_in(rec)
+    malware["repos"] |= repos
+    stats["mal_with_repo"] += bool(repos)
+    if extract_fixes(rec):
+        stats["mal_with_commit_link"] += 1
+        malware["commit_repos"] |= repos
+
+
 def collect_fixes(osv_dir: str, strict: bool = False, any_ecosystem: bool = False,
                   mal: MalStats | None = None) -> tuple[Fixes, OsvStats]:
     """Read every record -> ({repo: {sha: {"ids": set, "published": str, "evidence": set}}}, Counter).
@@ -139,12 +150,7 @@ def collect_fixes(osv_dir: str, strict: bool = False, any_ecosystem: bool = Fals
             if str(rec["id"]).startswith("MAL-"):      # malicious package: no fix commit to learn from
                 st["mal_skipped"] += 1
                 if mal is not None:
-                    rp = repos_in(rec)
-                    mal["repos"] |= rp
-                    st["mal_with_repo"] += bool(rp)
-                    if extract_fixes(rec):                  # it WOULD have been taken as a fix commit
-                        st["mal_with_commit_link"] += 1
-                        mal["commit_repos"] |= rp
+                    count_malware_record(rec, st, mal)
                 continue
             if mal is not None:
                 mal["other_repos"] |= repos_in(rec)
@@ -235,26 +241,6 @@ def record(cwd: str, sha: str, label: int, repo: str, info: FixInfo | None = Non
 
 
 # --------------------------------------------------------------------------- one repo
-def _dir_bytes(path: str) -> int:
-    """Total size in bytes of all the files under `path` (a repo's temp git folder)."""
-    size = 0
-    for root, _, files in os.walk(path):
-        for name in files:
-            # a file that cannot be read is left out of the total
-            try:
-                size += os.path.getsize(os.path.join(root, name))
-            except OSError:
-                pass
-    return size
-
-
-def _size(n: int) -> str:
-    """A size in bytes as text: "38 MB", or "1.3 GB" once it would show 1000 MB or more, so it never shows
-    "1024 MB" (1 MB = 1024 * 1024 bytes, as Windows counts)."""
-    mb = n / 1024 ** 2
-    return f"{n / 1024 ** 3:.1f} GB" if round(mb) >= 1000 else f"{mb:.0f} MB"
-
-
 def work_repo(repo: str, shas: RepoFixes, all_fixes: set[str], neg_per_pos: int, out_path: str, done_path: str,
               depth: int) -> RepoResult:
     """Fetch one repo's fix commits (label 1) + random earlier commits (label 0); append to out_path.
@@ -329,7 +315,7 @@ def work_repo(repo: str, shas: RepoFixes, all_fixes: set[str], neg_per_pos: int,
                 fh.write(repo + "\n")
     finally:
         # what this repo put on disk, measured just before its folder is deleted
-        got["tmp_bytes"] = _dir_bytes(tmp)
+        got["tmp_bytes"] = folder_size(tmp)
         if not delete_temp_repo(tmp):
             got["tmp_not_removed"] += 1
     return repo, got
@@ -383,23 +369,7 @@ def main() -> None:
     fixes, st = collect_fixes(a.osv_dir, a.strict, a.any_ecosystem, mal)
     if not fixes:
         sys.exit("no fix commits found in the OSV records (check --osv-dir)")
-    ev = count_evidence(fixes)
-    n_commits = sum(len(v) for v in fixes.values())
-    print("OSV records read            :", st["records"])
-    print("  withdrawn (skipped)       :", st["withdrawn_skipped"])
-    live = st["records"] - st["withdrawn_skipped"]
-    print("  MAL malicious (skipped)   :", st["mal_skipped"], f"({st['mal_skipped'] / max(1, live):.1%} of the {live} live records)")
-    print("      mentioning a repo     :", st["mal_with_repo"], f"({len(mal['repos'])} distinct GitHub repos)")
-    print("      with a commit link    :", st["mal_with_commit_link"], f"({len(mal['commit_repos'])} repos)"
-          " - would have been taken as fixes without the MAL filter")
-    print("      repos also in non-MAL :", len(mal["repos"] & mal["other_repos"]), "(repos that MAL and a real advisory both mention)")
-    print("  not PyPI (skipped)        :", st["non_pypi_skipped"])
-    print("  with a fix-commit link    :", st["records_with_commit"])
-    print("  without any commit link   :", st["records_without_commit"], "(cannot be used)")
-    print("INTRODUCED links ignored    :", st["introduced_ref_skipped"])
-    print("records by id prefix        :", {k[7:]: v for k, v in sorted(st.items()) if k.startswith("prefix_")})
-    print("short shas merged / dropped :", st["short_sha_merged"], "/", st["short_sha_dropped"])
-    print(f"=> {len(fixes)} repos, {n_commits} unique fix commits   (evidence: {dict(ev)})")
+    print_osv_statistics(st, mal, fixes, count_evidence(fixes))
     if a.dump_fixes:
         with open(a.dump_fixes, "w") as fh:
             json.dump({r: {s: primary_id(d["ids"]) for s, d in v.items()} for r, v in fixes.items()}, fh)
@@ -445,7 +415,7 @@ def main() -> None:
                 total.update(got)
                 if got["tmp_bytes"] > biggest[0]:
                     biggest = (got["tmp_bytes"], repo)
-                print(f"[{n}/{len(todo)}] {repo} +{got['pos']} -{got['neg']}  {_size(got['tmp_bytes'])}"
+                print(f"[{n}/{len(todo)}] {repo} +{got['pos']} -{got['neg']}  {format_size(got['tmp_bytes'])}"
                       + (" (repo unavailable)" if got["repo_unavailable"] else ""), flush=True)
             except Exception as e:
                 total["repo_crashed"] += 1
@@ -455,16 +425,7 @@ def main() -> None:
         ex.shutdown(wait=False, cancel_futures=True)
         sys.exit(130)
     ex.shutdown()
-    print(f"\ndone. this run: {total['pos']} fix commits (label 1), {total['neg']} ordinary commits (label 0)")
-    print(f"      fix commits that could not be fetched: {total['fix_fetch_failed']}, "
-          f"unusable (no code files/merge): {total['fix_unusable']}, "
-          f"repos gone/private: {total['repo_unavailable']}, crashed: {total['repo_crashed']}")
-    print(f"      temp folders that could not be deleted: {total['tmp_not_removed']} (in {tempfile.gettempdir()})")
-    # repos whose size is known: a crashed repo returns no RepoStats
-    measured = max(1, n - total["repo_crashed"])
-    print(f"      temp git data: {_size(total['tmp_bytes'])} in total, {_size(total['tmp_bytes'] // measured)} per repo "
-          f"on average, largest: {_size(biggest[0])} ({biggest[1] or '-'})")
-    print(f"      dataset file: {_size(os.path.getsize(a.out)) if os.path.exists(a.out) else 'not written'}")
+    print_build_summary(total, n, biggest[0], biggest[1], a.out)
     # cache and model next to the dataset (run_osv_pipeline.py passes --out but not --workdir)
     data_dir = os.path.dirname(os.path.abspath(a.out))
     print(f"next: python train_model.py --data {a.out} --cache {os.path.join(data_dir, 'features_osv.pkl')} "
