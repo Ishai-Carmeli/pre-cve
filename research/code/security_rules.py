@@ -15,19 +15,14 @@ import re
 import warnings
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Iterable, Optional
+from typing import Iterable
 
 
 @dataclass
 class Evidence:
     """One rule that matched."""
-    # always "heuristic"
-    source: str
     rule_id: str
-    description: str
     weight: float
-    category: str = "general"   # CWE-ish bucket, used to avoid double counting
-    line: Optional[int] = None  # line in the relevant file, when known
 
 
 # --------------------------------------------------------------------------- #
@@ -80,7 +75,6 @@ class CodeFeatures:
     identifiers: Counter = field(default_factory=Counter)
     string_constants: Counter = field(default_factory=Counter)
     normalized_dump: str = ""                                # AST without docstrings
-    line_of: dict = field(default_factory=dict)              # feature -> first line
 
 
 _SECRET_NAME_RE = re.compile(r"(token|secret|password|passwd|signature|digest|hmac|api_?key|nonce|mac)$", re.I)
@@ -91,9 +85,6 @@ class _Collector(ast.NodeVisitor):
         self.f = f
         self._if_depth = 0
 
-    def _mark(self, key, node):
-        self.f.line_of.setdefault(key, getattr(node, "lineno", None))
-
     # calls ------------------------------------------------------------- #
     def visit_Call(self, node: ast.Call):
         name = _dotted_name(node.func)
@@ -101,8 +92,6 @@ class _Collector(ast.NodeVisitor):
             tail = name.split(".")[-1]
             self.f.calls[name] += 1
             self.f.call_tails[tail] += 1
-            self._mark("call:" + name, node)
-            self._mark("tail:" + tail, node)
             for kw in node.keywords:
                 if kw.arg is None:
                     continue
@@ -114,12 +103,9 @@ class _Collector(ast.NodeVisitor):
                 key = f"{tail}:{kw.arg}={sval}"
                 self.f.kwargs[key] += 1
                 self.f.kwargs[f"{tail}:{kw.arg}"] += 1
-                self._mark("kw:" + key, node)
-                self._mark("kw:" + f"{tail}:{kw.arg}", node)
             if tail in ("execute", "executemany", "raw", "extra") and node.args:
                 if _is_string_building(node.args[0]):
                     self.f.sql_string_exec += 1
-                    self._mark("sql_string_exec", node)
             if tail in ("isinstance", "issubclass"):
                 self.f.isinstance_checks += 1
         self.generic_visit(node)
@@ -128,15 +114,12 @@ class _Collector(ast.NodeVisitor):
     def visit_Import(self, node):
         for a in node.names:
             self.f.imports[a.name] += 1
-            self._mark("import:" + a.name, node)
 
     def visit_ImportFrom(self, node):
         mod = node.module or ""
         self.f.imports[mod] += 1
-        self._mark("import:" + mod, node)
         for a in node.names:
             self.f.imports[f"{mod}.{a.name}"] += 1
-            self._mark(f"import:{mod}.{a.name}", node)
 
     # guards ------------------------------------------------------------ #
     def visit_If(self, node: ast.If):
@@ -149,7 +132,6 @@ class _Collector(ast.NodeVisitor):
                     exc = exc.func
                 name = _dotted_name(exc) if exc is not None else "reraise"
                 self.f.guard_raises[name.split(".")[-1] or "?"] += 1
-                self._mark("guard_raise:" + (name.split(".")[-1] or "?"), stmt)
             elif isinstance(stmt, ast.Return) or (
                 isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call)
                 and _dotted_name(stmt.value.func).split(".")[-1] in ("abort", "exit")
@@ -157,7 +139,6 @@ class _Collector(ast.NodeVisitor):
                 aborts = True
         if aborts:
             self.f.guard_count += 1
-            self._mark("guard", node)
         self.generic_visit(node)
 
     # comparisons ------------------------------------------------------- #
@@ -166,11 +147,9 @@ class _Collector(ast.NodeVisitor):
         for op in operands:
             if isinstance(op, ast.Call) and _dotted_name(op.func).split(".")[-1] == "len":
                 self.f.len_checks += 1
-                self._mark("len_check", node)
                 break
             if isinstance(op, ast.Name) and re.search(r"(max|limit|size|length)", op.id, re.I):
                 self.f.len_checks += 1
-                self._mark("len_check", node)
                 break
         for op in operands:
             if isinstance(op, ast.Constant) and isinstance(op.value, str):
@@ -178,13 +157,11 @@ class _Collector(ast.NodeVisitor):
             elif isinstance(op, (ast.Tuple, ast.List, ast.Set)):
                 self.f.compare_str_consts += sum(isinstance(e, ast.Constant) and isinstance(e.value, str)
                                                  for e in op.elts)
-                self._mark("membership", node)
         if any(isinstance(o, (ast.Eq, ast.NotEq)) for o in node.ops):
             for op in operands:
                 nm = op.id if isinstance(op, ast.Name) else (op.attr if isinstance(op, ast.Attribute) else "")
                 if nm and _SECRET_NAME_RE.search(nm):
                     self.f.plain_eq_secret += 1
-                    self._mark("plain_eq_secret", node)
                     break
         self.generic_visit(node)
 
@@ -252,63 +229,62 @@ def _any_gone(before: Counter, after: Counter, keys: Iterable[str]) -> list:
 # Each "swap" rule: a dangerous call disappears and/or a safe alternative appears.
 # Name matching: "a.b" = exact dotted call name; ".name" = any call whose LAST part is `name`
 # (e.g. ".resolve" matches Path(p).resolve()); "name" = exact bare call (builtins / from-imports).
-# (rule_id, category, description, removed, added, w_both, w_removed_only, w_added_only)
+# (rule_id, removed, added, w_both, w_removed_only, w_added_only)
 _SWAP_RULES = [
-    ("unsafe-yaml-load", "CWE-502 deserialization", "yaml.load replaced by a safe loader",
+    ("unsafe-yaml-load",
      ["yaml.load", "yaml.load_all", "yaml.unsafe_load", "yaml.full_load"],
      ["yaml.safe_load", "yaml.safe_load_all"], 4.0, 2.0, 0.5),
-    ("unsafe-pickle", "CWE-502 deserialization", "pickle/marshal deserialization removed",
+    ("unsafe-pickle",
      ["pickle.loads", "pickle.load", "cPickle.loads", "marshal.loads", "dill.loads", "jsonpickle.decode"],
      ["json.loads", "json.load"], 3.5, 2.5, 0.0),
-    ("eval-exec", "CWE-95 code injection", "eval()/exec() removed or replaced by ast.literal_eval",
+    ("eval-exec",
      ["eval", "exec"], ["ast.literal_eval", "literal_eval"], 4.0, 2.5, 1.5),
-    ("os-system", "CWE-78 command injection", "os.system / os.popen removed",
+    ("os-system",
      ["os.system", "os.popen", "commands.getoutput", "subprocess.getoutput", "subprocess.getstatusoutput"],
      ["subprocess.run", "subprocess.check_output", "subprocess.Popen", "subprocess.call",
       "subprocess.check_call"], 3.5, 2.0, 0.0),
-    ("shlex-quote", "CWE-78 command injection", "arguments are now shell-escaped (shlex.quote)",
+    ("shlex-quote",
      [], ["shlex.quote", "pipes.quote", ".quote"], 0, 0, 2.5),
-    ("weak-random", "CWE-330 weak randomness", "`random` replaced by `secrets`/os.urandom",
+    ("weak-random",
      ["random.random", "random.randint", "random.choice", "random.getrandbits", "random.randrange",
       "random.choices"],
      ["secrets.token_hex", "secrets.token_urlsafe", "secrets.token_bytes", "secrets.choice",
       "secrets.randbelow", "os.urandom", "random.SystemRandom", "SystemRandom"], 3.0, 0.5, 1.5),
-    ("weak-hash", "CWE-327 weak crypto", "MD5/SHA1 replaced by a strong hash",
+    ("weak-hash",
      ["hashlib.md5", "hashlib.sha1", "md5", "sha1"],
      ["hashlib.sha256", "hashlib.sha512", "hashlib.sha3_256", "hashlib.blake2b", "hashlib.pbkdf2_hmac",
       "hashlib.scrypt", "bcrypt.hashpw"], 2.5, 0.5, 0.5),
-    ("constant-time-compare", "CWE-208 timing attack",
-     "secret comparison now constant-time (compare_digest)",
+    ("constant-time-compare",
      [], ["hmac.compare_digest", "secrets.compare_digest", ".compare_digest", ".constant_time_compare",
           ".safe_str_cmp"], 0, 0, 3.5),
-    ("tempfile-mktemp", "CWE-377 insecure temp file", "tempfile.mktemp replaced by mkstemp/NamedTemporaryFile",
+    ("tempfile-mktemp",
      ["tempfile.mktemp", "mktemp", "os.tempnam", "os.tmpnam"],
      ["tempfile.mkstemp", "tempfile.NamedTemporaryFile", "tempfile.TemporaryDirectory",
       "tempfile.mkdtemp"], 3.0, 2.0, 0.0),
-    ("xml-xxe", "CWE-611 XXE", "XML parsing switched to defusedxml",
+    ("xml-xxe",
      ["xml.etree.ElementTree.parse", "xml.etree.ElementTree.fromstring", "ET.parse", "ET.fromstring",
       "ElementTree.fromstring", "minidom.parseString", "xml.dom.minidom.parseString", "etree.fromstring",
       "etree.parse", "lxml.etree.fromstring", "lxml.etree.parse"],
      ["defusedxml.ElementTree.parse", "defusedxml.ElementTree.fromstring", "defusedxml.minidom.parseString",
       "defusedxml.lxml.fromstring", "DET.fromstring", "DET.parse"], 3.5, 0.5, 2.5),
-    ("html-escape", "CWE-79 XSS", "output is now HTML-escaped / sanitized",
+    ("html-escape",
      ["mark_safe", "Markup", "SafeString"],
      ["html.escape", "escape", "markupsafe.escape", "bleach.clean", "conditional_escape", "format_html",
       "cgi.escape", "saxutils.escape", "xml.sax.saxutils.escape", "quoteattr", "strip_tags", ".escape"],
      3.0, 2.0, 2.5),
-    ("path-traversal-guard", "CWE-22 path traversal", "path is now normalized/validated before use",
+    ("path-traversal-guard",
      [], ["os.path.realpath", "os.path.abspath", "os.path.normpath", "os.path.commonpath",
           "secure_filename", "safe_join", "werkzeug.utils.safe_join", ".resolve", ".is_relative_to",
           ".relative_to"], 0, 0, 1.5),
-    ("url-validation", "CWE-601/918 open redirect / SSRF", "URL is now parsed/validated",
+    ("url-validation",
      [], ["urlparse", "urllib.parse.urlparse", "urlsplit", "urllib.parse.urlsplit",
           "url_has_allowed_host_and_scheme", "is_safe_url", "ipaddress.ip_address"], 0, 0, 1.5),
-    ("redos", "CWE-1333 ReDoS", "regex input now escaped (re.escape)", [], ["re.escape"], 0, 0, 1.5),
-    ("auth-check", "CWE-285 missing authorization", "new authentication/authorization check",
+    ("redos", [], ["re.escape"], 0, 0, 1.5),
+    ("auth-check",
      [], [".has_perm", ".has_perms", ".has_permission", "check_permission", ".check_permissions",
           ".check_object_permissions", "permission_required", "login_required", "require_auth",
           ".verify_signature"], 0, 0, 2.0),
-    ("csrf", "CWE-352 CSRF", "CSRF exemption removed / CSRF check added",
+    ("csrf",
      ["csrf_exempt"], ["csrf_protect", "validate_csrf", ".validate_csrf"], 3.0, 2.5, 2.0),
 ]
 
@@ -319,44 +295,33 @@ def _match(counter_full: Counter, counter_tail: Counter, pattern: str) -> int:
     return counter_full.get(pattern, 0)
 
 
-# kwargs that flip from insecure to secure: (rule_id, category, desc, insecure_kw_keys, secure_kw_keys, w)
+# kwargs that flip from insecure to secure: (rule_id, insecure_kw_keys, secure_kw_keys, w)
 _KWARG_RULES = [
-    ("subprocess-shell-true", "CWE-78 command injection",
-     "shell=True removed from subprocess call",
+    ("subprocess-shell-true",
      ["run:shell=True", "Popen:shell=True", "call:shell=True", "check_output:shell=True",
       "check_call:shell=True"], ["run:shell=False", "Popen:shell=False", "call:shell=False",
                                  "check_output:shell=False", "check_call:shell=False"], 4.0),
-    ("tls-verify-disabled", "CWE-295 certificate validation",
-     "TLS certificate verification re-enabled (verify=False removed)",
+    ("tls-verify-disabled",
      ["get:verify=False", "post:verify=False", "put:verify=False", "request:verify=False",
       "delete:verify=False", "patch:verify=False", "Session:verify=False", "Client:verify=False",
       "urlopen:context=<expr>"], ["get:verify=True", "post:verify=True", "request:verify=True"], 3.5),
-    ("yaml-loader-kw", "CWE-502 deserialization",
-     "yaml.load now uses SafeLoader",
+    ("yaml-loader-kw",
      ["load:Loader=<expr>"], ["load:Loader=<expr>"], 0.0),  # neutral placeholder (see below)
-    ("jwt-verify-kw", "CWE-347 signature verification",
-     "jwt.decode no longer skips verification / pins algorithms",
+    ("jwt-verify-kw",
      ["decode:verify=False", "decode:options=<expr>"], ["decode:algorithms", "decode:algorithms=<expr>"], 3.5),
-    ("tar-filter", "CWE-22 path traversal",
-     "tarfile extraction now uses a safe filter",
+    ("tar-filter",
      [], ["extractall:filter='data'", "extractall:filter=<expr>", "extract:filter='data'"], 3.5),
-    ("autoescape", "CWE-79 XSS",
-     "Jinja2 autoescape enabled",
+    ("autoescape",
      ["Environment:autoescape=False"], ["Environment:autoescape=True", "Environment:autoescape=<expr>"], 3.0),
-    ("debug-off", "CWE-489 debug enabled",
-     "debug mode disabled", ["run:debug=True"], ["run:debug=False"], 2.5),
-    ("bind-all-interfaces", "CWE-200 exposure",
-     "server no longer binds to 0.0.0.0", ["run:host='0.0.0.0'"], ["run:host='127.0.0.1'"], 1.5),
-    ("cookie-flags", "CWE-614/1004 cookie flags",
-     "cookie now set with secure/httponly/samesite",
+    ("debug-off", ["run:debug=True"], ["run:debug=False"], 2.5),
+    ("bind-all-interfaces", ["run:host='0.0.0.0'"], ["run:host='127.0.0.1'"], 1.5),
+    ("cookie-flags",
      ["set_cookie:secure=False", "set_cookie:httponly=False"],
      ["set_cookie:secure=True", "set_cookie:httponly=True", "set_cookie:samesite=<expr>",
       "set_cookie:samesite='Lax'", "set_cookie:samesite='Strict'"], 2.5),
-    ("request-timeout", "CWE-400 resource exhaustion",
-     "network call now has a timeout",
+    ("request-timeout",
      [], ["get:timeout", "post:timeout", "request:timeout", "urlopen:timeout"], 1.0),
-    ("chmod-restrictive", "CWE-732 permissions",
-     "file permissions tightened", ["chmod:mode=511", "makedirs:mode=511"], [], 2.0),
+    ("chmod-restrictive", ["chmod:mode=511", "makedirs:mode=511"], [], 2.0),
 ]
 
 _SECURITY_WORDS = re.compile(
@@ -381,32 +346,28 @@ def heuristic_evidence(before: str, after: str) -> tuple[list[Evidence], dict]:
         return ev, meta
 
     # ---- swap rules (calls) ------------------------------------------- #
-    for rid, cat, desc, removed, added, w_both, w_rem, w_add in _SWAP_RULES:
+    for rid, removed, added, w_both, w_rem, w_add in _SWAP_RULES:
         gone = [r for r in removed if _match(fb.calls, fb.call_tails, r) > _match(fa.calls, fa.call_tails, r)]
         new = [x for x in added if _match(fa.calls, fa.call_tails, x) > _match(fb.calls, fb.call_tails, x)]
         if gone and new:
-            w, detail = w_both, f"removed {gone}, added {new}"
+            w = w_both
         elif gone:
-            w, detail = w_rem, f"removed {gone}"
+            w = w_rem
         elif new:
-            w, detail = w_add, f"added {new}"
+            w = w_add
         else:
             continue
         if w <= 0:
             continue
-        first = (new or gone)[0]
-        key = ("tail:" + first[1:]) if first.startswith(".") else ("call:" + first)
-        ev.append(Evidence("heuristic", rid, f"{desc} ({detail})", w, cat,
-                           fa.line_of.get(key) or fb.line_of.get(key)))
+        ev.append(Evidence(rid, w))
 
     # yaml.load(..., Loader=SafeLoader) special case
     if _new(fb.kwargs, fa.kwargs, "load:Loader") and re.search(r"Loader\s*=\s*(yaml\.)?(C?SafeLoader)", after) \
             and not re.search(r"Loader\s*=\s*(yaml\.)?(C?SafeLoader)", before):
-        ev.append(Evidence("heuristic", "yaml-safeloader", "yaml.load now passes Loader=SafeLoader", 3.5,
-                           "CWE-502 deserialization", fa.line_of.get("kw:load:Loader")))
+        ev.append(Evidence("yaml-safeloader", 3.5))
 
     # ---- kwargs rules ---------------------------------------------------- #
-    for rid, cat, desc, insecure, secure, w in _KWARG_RULES:
+    for rid, insecure, secure, w in _KWARG_RULES:
         if not w:
             continue
         gone = _any_gone(fb.kwargs, fa.kwargs, insecure)
@@ -415,22 +376,16 @@ def heuristic_evidence(before: str, after: str) -> tuple[list[Evidence], dict]:
             weight = w if (gone or not insecure) else w * 0.6
             if gone and new:
                 weight = w + 0.5
-            ev.append(Evidence("heuristic", rid, f"{desc} (removed {gone or '-'}, added {new or '-'})", weight, cat,
-                               fa.line_of.get("kw:" + (new or gone)[0]) or fb.line_of.get("kw:" + (new or gone)[0])))
+            ev.append(Evidence(rid, weight))
 
     # ---- SQL: string-built query -> parameterised ------------------------ #
     if fb.sql_string_exec > fa.sql_string_exec:
-        ev.append(Evidence("heuristic", "sql-parameterized",
-                           f"SQL built with string formatting removed from execute() "
-                           f"({fb.sql_string_exec} -> {fa.sql_string_exec})",
-                           4.0, "CWE-89 SQL injection", fb.line_of.get("sql_string_exec")))
+        ev.append(Evidence("sql-parameterized", 4.0))
 
     # ---- timing-unsafe == on secrets replaced ---------------------------- #
     if fb.plain_eq_secret > fa.plain_eq_secret and any(
             _new(fb.call_tails, fa.call_tails, t) for t in ("compare_digest", "constant_time_compare")):
-        ev.append(Evidence("heuristic", "secret-eq-removed",
-                           "`==` comparison on a secret replaced by constant-time comparison",
-                           1.5, "CWE-208 timing attack", fb.line_of.get("plain_eq_secret")))
+        ev.append(Evidence("secret-eq-removed", 1.5))
 
     # ---- new guard clauses (input validation) ---------------------------- #
     new_guards = fa.guard_count - fb.guard_count
@@ -438,25 +393,15 @@ def heuristic_evidence(before: str, after: str) -> tuple[list[Evidence], dict]:
                   if _new(fb.guard_raises, fa.guard_raises, n) and _SECURITY_EXCEPTIONS.search(n)]
     if new_guards > 0:
         w = 0.75 + (1.25 if sec_raises else 0.0)
-        ev.append(Evidence("heuristic", "new-input-guard",
-                           f"{new_guards} new guard clause(s) that reject input"
-                           + (f" raising {sorted(sec_raises)}" if sec_raises else ""),
-                           min(w * min(new_guards, 2), 3.0), "input validation",
-                           fa.line_of.get("guard")))
+        ev.append(Evidence("new-input-guard", min(w * min(new_guards, 2), 3.0)))
     if fa.len_checks > fb.len_checks and new_guards > 0:
-        ev.append(Evidence("heuristic", "new-size-limit",
-                           "new length/size limit check (possible DoS / overflow fix)",
-                           1.5, "CWE-400/770 resource limits", fa.line_of.get("len_check")))
+        ev.append(Evidence("new-size-limit", 1.5))
     if fa.isinstance_checks > fb.isinstance_checks and new_guards > 0:
-        ev.append(Evidence("heuristic", "new-type-check", "new type check guarding input",
-                           0.5, "input validation"))
+        ev.append(Evidence("new-type-check", 0.5))
 
     # ---- allow/deny list extended (e.g. `!= 'format'` -> `not in ('format', 'format_map')`) #
     if fa.compare_str_consts > fb.compare_str_consts and fb.compare_str_consts > 0:
-        ev.append(Evidence("heuristic", "check-list-extended",
-                           f"existing allow/deny check extended ({fb.compare_str_consts} -> "
-                           f"{fa.compare_str_consts} literals compared)", 1.0, "allow/deny list",
-                           fa.line_of.get("membership")))
+        ev.append(Evidence("check-list-extended", 1.0))
 
     # ---- security vocabulary introduced in identifiers/strings ----------- #
     new_words = set()
@@ -467,26 +412,24 @@ def heuristic_evidence(before: str, after: str) -> tuple[list[Evidence], dict]:
         if cnt > fb.string_constants.get(s, 0) and _SECURITY_WORDS.search(s):
             new_words.add(s[:40])
     if new_words:
-        ev.append(Evidence("heuristic", "security-vocabulary",
-                           f"security-related names/messages introduced: {sorted(new_words)[:6]}",
-                           min(0.5 * len(new_words), 1.5), "lexical"))
+        ev.append(Evidence("security-vocabulary", min(0.5 * len(new_words), 1.5)))
 
     return ev, meta
 
 
 _TEXT_PATTERNS = [
-    # (regex on removed lines, regex on added lines, rule_id, category, weight)
-    (r"\b(eval|exec)\s*\(", None, "txt-eval", "CWE-95 code injection", 2.0),
+    # (regex on removed lines, regex on added lines, rule_id, weight)
+    (r"\b(eval|exec)\s*\(", None, "txt-eval", 2.0),
     (r"\b(strcpy|strcat|sprintf|gets)\s*\(", r"\b(strncpy|strlcpy|strncat|snprintf|fgets)\s*\(",
-     "txt-unsafe-c-string", "CWE-120 buffer overflow", 3.0),
-    (None, r"(sanitiz|escape|htmlspecialchars|encodeURIComponent|DOMPurify)", "txt-sanitize", "CWE-79 XSS", 2.0),
-    (r"innerHTML\s*=", r"textContent\s*=", "txt-innerhtml", "CWE-79 XSS", 2.5),
-    (None, r"(realpath|normalize|canonical|\.\.\/|\.\.\\\\)", "txt-path", "CWE-22 path traversal", 1.0),
+     "txt-unsafe-c-string", 3.0),
+    (None, r"(sanitiz|escape|htmlspecialchars|encodeURIComponent|DOMPurify)", "txt-sanitize", 2.0),
+    (r"innerHTML\s*=", r"textContent\s*=", "txt-innerhtml", 2.5),
+    (None, r"(realpath|normalize|canonical|\.\.\/|\.\.\\\\)", "txt-path", 1.0),
     (None, r"if\s*\(.*(len|length|size|count)\b.*[<>]=?.*\)\s*(\{)?\s*(return|throw|goto)?",
-     "txt-bounds-check", "CWE-787/125 bounds", 2.0),
-    (r"(md5|sha1)\b", r"(sha256|sha512|bcrypt|argon2|scrypt)", "txt-weak-hash", "CWE-327 weak crypto", 2.0),
+     "txt-bounds-check", 2.0),
+    (r"(md5|sha1)\b", r"(sha256|sha512|bcrypt|argon2|scrypt)", "txt-weak-hash", 2.0),
     (r"(verify\s*=\s*false|rejectUnauthorized\s*:\s*false|InsecureSkipVerify\s*:\s*true)", None,
-     "txt-tls", "CWE-295 certificate validation", 3.0),
+     "txt-tls", 3.0),
 ]
 
 
@@ -494,19 +437,17 @@ def _text_fallback(before: str, after: str) -> list[Evidence]:
     removed, added = _diff_lines(before, after)
     rem_txt, add_txt = "\n".join(removed), "\n".join(added)
     ev = []
-    for rx_rem, rx_add, rid, cat, w in _TEXT_PATTERNS:
+    for rx_rem, rx_add, rid, w in _TEXT_PATTERNS:
         hit_rem = bool(rx_rem and re.search(rx_rem, rem_txt, re.I))
         hit_add = bool(rx_add and re.search(rx_add, add_txt, re.I))
         if (rx_rem and rx_add and hit_rem and hit_add) or (rx_rem and not rx_add and hit_rem) or \
                 (rx_add and not rx_rem and hit_add):
-            ev.append(Evidence("heuristic", rid, f"text pattern '{rid}' in diff", w, cat))
+            ev.append(Evidence(rid, w))
         elif rx_rem and rx_add and (hit_rem or hit_add):
-            ev.append(Evidence("heuristic", rid, f"partial text pattern '{rid}' in diff", w * 0.4, cat))
+            ev.append(Evidence(rid, w * 0.4))
     words = {m.group(0).lower() for m in _SECURITY_WORDS.finditer(add_txt)}
     if words:
-        ev.append(Evidence("heuristic", "security-vocabulary",
-                           f"security-related words added: {sorted(words)[:6]}", min(0.5 * len(words), 1.5),
-                           "lexical"))
+        ev.append(Evidence("security-vocabulary", min(0.5 * len(words), 1.5)))
     return ev
 
 

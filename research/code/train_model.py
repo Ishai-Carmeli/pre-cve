@@ -17,7 +17,6 @@ import json
 import multiprocessing as mp
 import os
 import pickle
-import sys
 import warnings
 
 import joblib

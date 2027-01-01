@@ -95,7 +95,7 @@ Sorted by when each issue starts to matter:
 - **Possible fix:** write patterns for each language, or count only Python files.
 
 ### 23. Some rules match calls they shouldn't
-- **Where:** [security_rules.py:270](code/security_rules.py#L270) and [security_rules.py:297](code/security_rules.py#L297), `_SWAP_RULES`; [security_rules.py:355](code/security_rules.py#L355), `_KWARG_RULES`
+- **Where:** [security_rules.py:247](code/security_rules.py#L247) and [security_rules.py:273](code/security_rules.py#L273), `_SWAP_RULES`; [security_rules.py:322](code/security_rules.py#L322), `_KWARG_RULES`
 - **Problem:** some rules check only the last word of a call. `urllib.parse.quote()` is for URLs, but it sets off `shlex-quote`, which is about shell commands. `re.escape()` is for regular expressions, but it sets off `html-escape`. `queue.get(timeout=5)` sets off `request-timeout`, which is about network calls.
 - **Effect:** the rules are part of `struct`, so the model gets a wrong signal. `re.escape` is the only reason for 20 of the 96 commits marked `html-escape`, and URL or SQL functions are the only reason for 6 of the 35 marked `shlex-quote`.
 - **Possible fix:** use the full name of the call in these rules.
@@ -107,7 +107,7 @@ Sorted by when each issue starts to matter:
 - **Possible fix:** match whole words, and look at the folders too.
 
 ### 34. Some rules miss the calls they were written for
-- **Where:** [security_rules.py:98](code/security_rules.py#L98), `visit_Call`, and [security_rules.py:316](code/security_rules.py#L316), `_match`
+- **Where:** [security_rules.py:89](code/security_rules.py#L89), `visit_Call`, and [security_rules.py:292](code/security_rules.py#L292), `_match`
 - **Problem:** this is the opposite of issue 23. Decorators without parentheses aren't calls, so removing `@csrf_exempt` or adding `@login_required` sets off nothing, although the rules list both names. Most rules also need the exact full name: `from pickle import loads` with `loads(x)`, and `import yaml as y` with `y.load(x)`, are missed.
 - **Effect:** the `csrf` rule never matched in our dataset. 8 commits, 4 of them fixes, add or remove one of these decorators. We haven't counted the missed imports.
 - **Possible fix:** count decorators as calls, and use the file's imports to find the full name of each call.
@@ -267,7 +267,7 @@ Sorted by when each issue starts to matter:
 ### 32. Docs that are out of date
 - **Where and problem:**
   - `Notes.MD`, line 28: commit `d35cdec` isn't in the git history any more. The same change is now `c2abc37`.
-  - `requirements.txt`, `build_dataset_osv.py` and `download_osv.py` mention `build_dataset.py`, which isn't in the repo.
+  - `build_dataset_osv.py` and `download_osv.py` mention `build_dataset.py`, which isn't in the repo.
 - **Effect:** none on the results, but they can mislead a reader.
 - **Possible fix:** correct them all at once.
 
@@ -277,7 +277,6 @@ Sorted by when each issue starts to matter:
   - [features.py:182](code/features.py#L182): each version of a Python file is parsed 5 times. It makes the features slower to build, but doesn't change them.
   - [train_model.py:36](code/train_model.py#L36): all warnings are hidden, so we won't see it if training has a problem. The current text model did finish normally (6 steps of the 3,000 allowed).
   - [run_osv_pipeline.py:69](code/run_osv_pipeline.py#L69): a relative path in `--zip` works only when you run from `research/code/`.
-  - [understand_data.py](code/understand_data.py): a one-time script. `dataset_osv.log` already shows almost the same counts.
 - **Effect:** none on the results.
 - **Possible fix:** clean each one when we work on that file.
 
