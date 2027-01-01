@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 build_dataset_osv.py - build the training dataset from the OSV database
 (the replacement for build_dataset.py, which reads the PyPA YAML files / a GHSA json).
@@ -29,33 +28,78 @@ How it works
   Safe to stop (Ctrl-C) and run again: finished repos are remembered in <out>.done and skipped.
 
 osv_records.py does 1 and 2, and commit_collector.py does 3 for one repo. This file runs them for all the repos
-and is the only one that writes the dataset. Inputs and outputs are in research/osv_run/, the same folder run_osv_pipeline.py
-uses, wherever the command is run from; --workdir picks another folder:
+and is the only one that writes the dataset. The command is in cli.py:
 
-    python build_dataset_osv.py                         # full run
-    python build_dataset_osv.py --log --dump-fixes      # + log file and fix list (as run_osv_pipeline.py)
-    python build_dataset_osv.py --dry-run               # statistics only, no git
-    python build_dataset_osv.py --workdir ../trial_run  # everything in another folder
+    python cli.py build                         # full run
+    python cli.py build --log --dump-fixes      # + log file and fix list (as run_osv_pipeline.py)
+    python cli.py build --dry-run               # statistics only, no git
+    python cli.py build --workdir ../trial_run  # everything in another folder
 """
 from __future__ import annotations
 
-import argparse
 import json
 import os
 import random
-import sys
 from collections import Counter
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
 
 from commit_collector import collect_commits
 from dataset_statistics import format_size, print_build_summary, print_dataset_check, print_osv_statistics
-from dataset_types import DatasetRow, FixInfo, MalStats, RepoResult, RepoStats
-from my_logger import start_logging
+from dataset_types import DatasetRow, Fixes, MalStats, RepoFixes, RepoResult, RepoStats
 from osv_records import collect_fixes, count_evidence, evidence_rank, primary_id
 
-# research/osv_run: default folder for all inputs and outputs (the same as run_osv_pipeline.py). Found from
-# this file's location, so it does not depend on the folder the command is run from
-DEFAULT_WORKDIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "osv_run")
+
+@dataclass(frozen=True)
+class BuildSettings:
+    """The options of the build command. cli.py creates it directly from the command line, so every field has the
+    name of an option there. The properties give the full paths."""
+    # folder for everything that has no path of its own
+    workdir: str
+    # folder with the OSV records, None = in the work folder
+    osv_dir: str | None
+    # the dataset file, None = in the work folder
+    out: str | None
+    # file for the list of every fix commit found: None = don't write it, "" = in the work folder
+    dump_fixes: str | None
+    # file for a copy of the printed output: None = don't write it, "" = next to the dataset
+    log: str | None
+    # only print the statistics of the OSV records: no git, no dataset
+    dry_run: bool
+    # only trust GIT ranges and FIX links
+    strict: bool
+    # also take records that aren't about a PyPI package
+    any_ecosystem: bool
+    # repos that are too large to download
+    skipped_repos: set[str]
+    # order of the repos
+    seed: int
+    # leave out the first repos in that order
+    offset: int
+    # how many repos to build, 0 = all
+    max_repos: int
+    max_fixes_per_repo: int
+    ordinary_per_fix: int
+    # how many commits before the first fix to download
+    history_depth: int
+    # how many repos to download at the same time
+    threads: int
+
+    @property
+    def records_dir(self) -> str:
+        return self.osv_dir or os.path.join(self.workdir, "osv_data", "PyPI")
+
+    @property
+    def dataset_path(self) -> str:
+        return self.out or os.path.join(self.workdir, "dataset_osv.jsonl")
+
+    @property
+    def fixes_path(self) -> str | None:
+        return os.path.join(self.workdir, "fixes_osv.json") if self.dump_fixes == "" else self.dump_fixes
+
+    @property
+    def log_path(self) -> str | None:
+        return os.path.splitext(self.dataset_path)[0] + ".log" if self.log == "" else self.log
 
 
 def save_repo(repo: str, rows: list[DatasetRow], dataset_path: str, done_path: str) -> None:
@@ -68,121 +112,97 @@ def save_repo(repo: str, rows: list[DatasetRow], dataset_path: str, done_path: s
         done_file.write(repo + "\n")
 
 
-# --------------------------------------------------------------------------- main
-def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--workdir", default=DEFAULT_WORKDIR,
-                    help="folder for all inputs and outputs (default: research/osv_run, as in run_osv_pipeline.py)")
-    ap.add_argument("--osv-dir", default=None,
-                    help="folder with OSV *.json records (default: <workdir>/osv_data/PyPI, from download_osv.py)")
-    ap.add_argument("--out", default=None, help="the dataset (default: <workdir>/dataset_osv.jsonl)")
-    ap.add_argument("--max-repos", type=int, default=0, help="0 = all repos (default); otherwise process this many")
-    ap.add_argument("--offset", type=int, default=0, help="skip the first N repos (e.g. for a disjoint hold-out set)")
-    ap.add_argument("--max-pos-per-repo", type=int, default=12,
-                    help="at most N fix commits per repo, strongest evidence first (then the earliest advisory)")
-    ap.add_argument("--neg-per-pos", type=int, default=2, help="ordinary commits per fix commit")
-    ap.add_argument("--depth", type=int, default=120, help="history depth fetched around the first fix")
-    ap.add_argument("--threads", type=int, default=8)
-    ap.add_argument("--skip", default="tensorflow/tensorflow,pytorch/pytorch", help="comma list of huge repos to skip")
-    ap.add_argument("--strict", action="store_true",
-                    help="only trust GIT ranges and FIX-type references (drop generic web links to commits)")
-    ap.add_argument("--any-ecosystem", action="store_true", help="do not require the record to be a PyPI package")
-    ap.add_argument("--seed", type=int, default=1, help="seed of the repo shuffle")
-    ap.add_argument("--dump-fixes", nargs="?", const="", default=None, metavar="PATH",
-                    help="also write every fix commit found, as {repo: {sha: id}} json; without PATH: "
-                         "<workdir>/fixes_osv.json (overwritten on every run)")
-    ap.add_argument("--dry-run", action="store_true", help="print statistics and stop (no git, no dataset)")
-    ap.add_argument("--log", nargs="?", const="", default=None, metavar="PATH",
-                    help="also copy the printed output to a log file; without PATH: <out without .jsonl>.log "
-                         "(overwritten on every run)")
-    a = ap.parse_args()
-    # paths not given on the command line go into the work folder
-    a.osv_dir = a.osv_dir or os.path.join(a.workdir, "osv_data", "PyPI")
-    a.out = a.out or os.path.join(a.workdir, "dataset_osv.jsonl")
-    # "" = the flag was given without a path -> use the default name
-    if a.dump_fixes == "":
-        a.dump_fixes = os.path.join(a.workdir, "fixes_osv.json")
-    if a.log == "":
-        a.log = os.path.splitext(a.out)[0] + ".log"
-    # the dataset (and the log / fix list, if asked for) are written there, so the folder must exist
-    os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
+def read_finished_repos(done_path: str) -> set[str]:
+    """The repos that earlier runs already built."""
+    if not os.path.exists(done_path):
+        return set()
+    with open(done_path, encoding="utf-8") as done_file:
+        return {line.strip() for line in done_file if line.strip()}
 
-    if a.log:
-        start_logging(a.log)
 
-    if not os.path.isdir(a.osv_dir):
-        sys.exit(f"{a.osv_dir} is not a folder - run download_osv.py first")
-    mal: MalStats = {"repos": set(), "commit_repos": set(), "other_repos": set()}
-    fixes, st = collect_fixes(a.osv_dir, a.strict, a.any_ecosystem, mal)
-    if not fixes:
-        sys.exit("no fix commits found in the OSV records (check --osv-dir)")
-    print_osv_statistics(st, mal, fixes, count_evidence(fixes))
-    if a.dump_fixes:
-        with open(a.dump_fixes, "w") as fh:
-            json.dump({r: {s: primary_id(d["ids"]) for s, d in v.items()} for r, v in fixes.items()}, fh)
-        print("fixes written to", a.dump_fixes)
-    if a.dry_run:
-        return
+def choose_repos(fixes: Fixes, settings: BuildSettings) -> list[str]:
+    """The repos of this build, in random order. The same seed always gives the same order, so --offset and
+    --max-repos can split them into groups that don't overlap."""
+    repos = sorted(repo for repo in fixes if repo not in settings.skipped_repos)
+    random.Random(settings.seed).shuffle(repos)
+    end = settings.offset + settings.max_repos if settings.max_repos else None
+    return repos[settings.offset:end]
 
-    skip = {s.strip().lower() for s in a.skip.split(",") if s.strip()}
-    # Goes over keys by default
-    repos: list[str] = sorted(r for r in fixes if r not in skip)
-    random.Random(a.seed).shuffle(repos)
-    repos = repos[a.offset:(a.offset + a.max_repos) if a.max_repos else None]
-    done_path = a.out + ".done"
-    done: set[str] = set()
-    if os.path.exists(done_path):
-        with open(done_path, encoding="utf-8") as fh:
-            done = {l.strip() for l in fh if l.strip()}
-    todo: list[str] = [r for r in repos if r not in done]
-    print(f"processing {len(todo)} repos (already done: {len(repos) - len(todo)}) with {a.threads} threads "
-          f"-> {a.out}", flush=True)
 
+def choose_fixes(repo_fixes: RepoFixes, max_count: int) -> RepoFixes:
+    """The fixes to download from one repo: strongest evidence first, then the earliest advisory."""
+    ordered = sorted(repo_fixes.items(),
+                     key=lambda fix: (evidence_rank(fix[1]), fix[1]["published"] or "9999", fix[0]))
+    return dict(ordered[:max_count])
+
+
+def build_repos(repos: list[str], fixes: Fixes, settings: BuildSettings, done_path: str) -> None:
+    """Collect the commits of several repos at a time, save each repo as soon as it finishes, and print the
+    progress and the totals."""
     # every repo's RepoStats added up, plus "repo_crashed"
     total: RepoStats = Counter()
-    # how many repos have finished so far (the n in "[n/len(todo)]")
-    n = 0
-    # (size in bytes, repo) of the largest temp folder of this run
-    biggest: tuple[int, str] = (0, "")
-    ex = ThreadPoolExecutor(a.threads)
+    largest_size = 0
+    largest_repo = ""
+    executor = ThreadPoolExecutor(settings.threads)
     try:
-        # Future -> repo name
-        futs: dict[Future[RepoResult], str] = {}
-        for r in todo:
-            # strongest evidence first, then the earliest advisory; the first --max-pos-per-repo are fetched
-            order: list[tuple[str, FixInfo]] = sorted(
-                fixes[r].items(), key=lambda kv: (evidence_rank(kv[1]), kv[1]["published"] or "9999", kv[0]))
-            # the fixes to fetch, plus all the repo's fixes so that none of them becomes an ordinary commit
-            futs[ex.submit(collect_commits, r, dict(order[:a.max_pos_per_repo]), set(fixes[r]), a.neg_per_pos,
-                           a.depth)] = r
-        for f in as_completed(futs):
-            n += 1
-            # removed from futs, so that the rows of finished repos don't stay in memory until the end
-            repo = futs.pop(f)
+        repo_of_future: dict[Future[RepoResult], str] = {}
+        for repo in repos:
+            # all the repo's fixes are passed too, so that none of them becomes an ordinary commit
+            future = executor.submit(collect_commits, repo, choose_fixes(fixes[repo], settings.max_fixes_per_repo),
+                                     set(fixes[repo]), settings.ordinary_per_fix, settings.history_depth)
+            repo_of_future[future] = repo
+        for finished, future in enumerate(as_completed(repo_of_future), start=1):
+            # removed from the dict, so that the rows of finished repos don't stay in memory until the end
+            repo = repo_of_future.pop(future)
+            progress = f"[{finished}/{len(repos)}] {repo}"
             try:
-                rows, got = f.result()
-                save_repo(repo, rows, a.out, done_path)
-                total.update(got)
-                if got["tmp_bytes"] > biggest[0]:
-                    biggest = (got["tmp_bytes"], repo)
-                print(f"[{n}/{len(todo)}] {repo} +{got['pos']} -{got['neg']}  {format_size(got['tmp_bytes'])}"
-                      + (" (repo unavailable)" if got["repo_unavailable"] else ""), flush=True)
-            except Exception as e:
+                rows, stats = future.result()
+                save_repo(repo, rows, settings.dataset_path, done_path)
+            except Exception as error:
                 total["repo_crashed"] += 1
-                print(f"[{n}/{len(todo)}] {repo} FAILED {str(e)[:100]}", flush=True)
-    except KeyboardInterrupt:
-        print("\ninterrupted - finished repos are saved; run the same command again to continue", flush=True)
-        ex.shutdown(wait=False, cancel_futures=True)
-        sys.exit(130)
-    ex.shutdown()
-    print_build_summary(total, n, biggest[0], biggest[1], a.out)
-    if os.path.exists(a.out):
-        print_dataset_check(a.out, fixes)
-    # cache and model next to the dataset (run_osv_pipeline.py passes --out but not --workdir)
-    data_dir = os.path.dirname(os.path.abspath(a.out))
-    print(f"next: python train_model.py --data {a.out} --cache {os.path.join(data_dir, 'features_osv.pkl')} "
-          f"--out {os.path.join(data_dir, 'model_osv.joblib')}")
+                print(f"{progress} FAILED {str(error)[:100]}", flush=True)
+                continue
+            total.update(stats)
+            if stats["tmp_bytes"] > largest_size:
+                largest_size, largest_repo = stats["tmp_bytes"], repo
+            unavailable = " (repo unavailable)" if stats["repo_unavailable"] else ""
+            print(f"{progress} +{stats['pos']} -{stats['neg']}  {format_size(stats['tmp_bytes'])}{unavailable}",
+                  flush=True)
+    finally:
+        # after Ctrl-C: don't start the repos that are still waiting
+        executor.shutdown(wait=False, cancel_futures=True)
+    print_build_summary(total, len(repos), largest_size, largest_repo, settings.dataset_path)
 
 
-if __name__ == "__main__":
-    main()
+def build_dataset(settings: BuildSettings) -> None:
+    """Build the dataset file, or continue a build that was stopped. Raises FileNotFoundError if there are no
+    OSV records, and RuntimeError if they have no fix commits."""
+    if not os.path.isdir(settings.records_dir):
+        raise FileNotFoundError(f"{settings.records_dir} is not a folder - run download_osv.py first")
+    malware: MalStats = {
+        "repos": set(),
+        "commit_repos": set(),
+        "other_repos": set(),
+    }
+    fixes, osv_stats = collect_fixes(settings.records_dir, settings.strict, settings.any_ecosystem, malware)
+    if not fixes:
+        raise RuntimeError("no fix commits found in the OSV records (check --osv-dir)")
+    print_osv_statistics(osv_stats, malware, fixes, count_evidence(fixes))
+    if settings.fixes_path:
+        main_ids = {repo: {sha: primary_id(info["ids"]) for sha, info in repo_fixes.items()}
+                    for repo, repo_fixes in fixes.items()}
+        with open(settings.fixes_path, "w") as fixes_file:
+            json.dump(main_ids, fixes_file)
+        print("fixes written to", settings.fixes_path)
+    if settings.dry_run:
+        return
+
+    done_path = settings.dataset_path + ".done"
+    finished_repos = read_finished_repos(done_path)
+    chosen_repos = choose_repos(fixes, settings)
+    repos_to_build = [repo for repo in chosen_repos if repo not in finished_repos]
+    print(f"processing {len(repos_to_build)} repos (already done: {len(chosen_repos) - len(repos_to_build)}) "
+          f"with {settings.threads} threads -> {settings.dataset_path}", flush=True)
+    build_repos(repos_to_build, fixes, settings, done_path)
+    if os.path.exists(settings.dataset_path):
+        print_dataset_check(settings.dataset_path, fixes)

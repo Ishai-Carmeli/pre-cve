@@ -3,7 +3,7 @@
 run_osv_pipeline.py - the whole process in one command:
 
     1. download_osv.py        download the OSV PyPI database        -> <workdir>/osv_data/PyPI/*.json
-    2. build_dataset_osv.py   fetch the fix commits + ordinary ones -> <workdir>/dataset_osv.jsonl
+    2. cli.py build           fetch the fix commits + ordinary ones -> <workdir>/dataset_osv.jsonl
                                                                       (+ dataset_osv.log, fixes_osv.json)
     3. train_model.py         cross-validate + train                -> <workdir>/model_osv.joblib
                                                                       (+ train_osv.log)
@@ -75,7 +75,7 @@ def main():
             "--dump-fixes", os.path.join(wd, "fixes_osv.json"), "--log"]
     if a.strict:
         args.append("--strict")
-    run("build_dataset_osv.py", *args)
+    run("cli.py", "build", *args)
     if a.no_train:
         print(f"\ndataset ready: {dataset}")
         return

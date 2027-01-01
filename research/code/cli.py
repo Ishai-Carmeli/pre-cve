@@ -1,6 +1,9 @@
 """
 cli.py - the commands of this project and their options. command_handlers.py does the work.
 
+    # build the dataset from the OSV records
+    python cli.py build --log --dump-fixes
+
     # skip this commit, or forward it to the stronger model?
     python cli.py check https://github.com/owner/name/commit/<full sha>
 """
@@ -9,26 +12,74 @@ from __future__ import annotations
 import argparse
 import os
 
-from command_handlers import handle_check
+from build_dataset_osv import BuildSettings
+from command_handlers import CheckSettings, handle_build, handle_check
 
 # research/osv_run, regardless of the folder the command is run from
 DEFAULT_WORKDIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "osv_run")
+
+
+def repo_names(text: str) -> set[str]:
+    """"owner/a, owner/b" -> {"owner/a", "owner/b"}"""
+    return {name.strip().lower() for name in text.split(",") if name.strip()}
+
+
+def add_build_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--workdir", default=DEFAULT_WORKDIR,
+                        help="folder for all inputs and outputs (default: research/osv_run)")
+    parser.add_argument("--osv-dir", default=None,
+                        help="folder with OSV *.json records (default: <workdir>/osv_data/PyPI, from download_osv.py)")
+    parser.add_argument("--out", default=None, help="the dataset (default: <workdir>/dataset_osv.jsonl)")
+    parser.add_argument("--max-repos", type=int, default=0,
+                        help="0 = all repos (default); otherwise process this many")
+    parser.add_argument("--offset", type=int, default=0,
+                        help="skip the first N repos (e.g. for a disjoint hold-out set)")
+    parser.add_argument("--max-pos-per-repo", dest="max_fixes_per_repo", type=int, default=12,
+                        help="at most N fix commits per repo, strongest evidence first (then the earliest advisory)")
+    parser.add_argument("--neg-per-pos", dest="ordinary_per_fix", type=int, default=2,
+                        help="ordinary commits per fix commit")
+    parser.add_argument("--depth", dest="history_depth", type=int, default=120,
+                        help="history depth fetched around the first fix")
+    parser.add_argument("--threads", type=int, default=8, help="how many repos to download at the same time")
+    parser.add_argument("--skip", dest="skipped_repos", type=repo_names,
+                        default="tensorflow/tensorflow,pytorch/pytorch", help="comma list of huge repos to skip")
+    parser.add_argument("--strict", action="store_true",
+                        help="only trust GIT ranges and FIX-type references (drop generic web links to commits)")
+    parser.add_argument("--any-ecosystem", action="store_true",
+                        help="do not require the record to be a PyPI package")
+    parser.add_argument("--seed", type=int, default=1, help="seed of the repo shuffle")
+    parser.add_argument("--dump-fixes", nargs="?", const="", default=None, metavar="PATH",
+                        help="also write every fix commit found, as {repo: {sha: id}} json; without PATH: "
+                             "<workdir>/fixes_osv.json (overwritten on every run)")
+    parser.add_argument("--dry-run", action="store_true", help="print statistics and stop (no git, no dataset)")
+    parser.add_argument("--log", nargs="?", const="", default=None, metavar="PATH",
+                        help="also copy the printed output to a log file; without PATH: <out without .jsonl>.log "
+                             "(overwritten on every run)")
+
+
+def add_check_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("link", help="https://github.com/owner/name/commit/<full sha>")
+    parser.add_argument("--workdir", default=DEFAULT_WORKDIR,
+                        help="folder with model_osv.joblib (default: research/osv_run)")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="The commands of this project.")
     commands = parser.add_subparsers(required=True, metavar="command")
 
-    check_parser = commands.add_parser("check", help="skip a commit, or forward it to the stronger model?")
-    check_parser.add_argument("link", help="https://github.com/owner/name/commit/<full sha>")
-    check_parser.add_argument("--workdir", default=DEFAULT_WORKDIR,
-                              help="folder with model_osv.joblib (default: research/osv_run)")
-    check_parser.set_defaults(handler=handle_check)
+    build_parser = commands.add_parser("build", help="build the dataset from the OSV records")
+    add_build_options(build_parser)
+    build_parser.set_defaults(handler=handle_build, settings_type=BuildSettings)
 
-    # the options must have the same names as the handler's parameters, e.g. --workdir -> handle_check(workdir=...)
+    check_parser = commands.add_parser("check", help="skip a commit, or forward it to the stronger model?")
+    add_check_options(check_parser)
+    check_parser.set_defaults(handler=handle_check, settings_type=CheckSettings)
+
     options = vars(parser.parse_args())
     handler = options.pop("handler")
-    handler(**options)
+    settings_type = options.pop("settings_type")
+    # every option becomes the field with the same name, e.g. --workdir -> settings.workdir
+    handler(settings_type(**options))
 
 
 if __name__ == "__main__":
