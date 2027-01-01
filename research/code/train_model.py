@@ -33,13 +33,13 @@ from scipy.sparse import hstack
 
 from feature_types import FeatureCache, StructFeatures
 from features import LEGACY_FAMILIES, commit_features, filter_text
+from model_service import predict
 from model_types import FittedModels, Thresholds
 from my_logger import start_logging
 
 warnings.filterwarnings("ignore")
 
 
-W_LR = 0.85      # weight of the text model in the final blend (chosen by cross-validation)
 # share of the fixes that must be forwarded to the stronger model. A higher value loses fewer fixes, but forwards
 # more ordinary commits
 SKIP_LINE_RECALL = 0.86
@@ -94,18 +94,6 @@ def fit_models(text_tr: list[str], st_tr: list[StructFeatures], y_tr: np.ndarray
                                         class_weight="balanced", random_state=0)
     gb.fit(Xs_raw.toarray(), y_tr) # type: ignore
     return {"tf": tf, "dv": dv, "sc": sc, "lr": lr, "gb": gb}
-
-
-def predict(
-    m: FittedModels,
-    text: list[str],
-    struct: list[StructFeatures]
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    Xt = m["tf"].transform(text)
-    Xs_raw = m["dv"].transform(struct) # type: ignore
-    p_lr = m["lr"].predict_proba(hstack([Xt, m["sc"].transform(Xs_raw)]).tocsr())[:, 1] # type: ignore
-    p_gb = m["gb"].predict_proba(Xs_raw.toarray())[:, 1] # type: ignore
-    return p_lr, p_gb, W_LR * p_lr + (1 - W_LR) * p_gb
 
 
 def report(

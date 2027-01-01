@@ -8,6 +8,12 @@ How to set up the environment, build the dataset from the [OSV](https://osv.dev)
 | `code/download_osv.py` | Step 1: downloads OSV's `PyPI/all.zip` and extracts it to JSON files (one record per file) |
 | `code/build_dataset_osv.py` | Step 2: reads the OSV records, fetches the code from GitHub and builds `dataset_osv.jsonl` |
 | `code/train_model.py` | Step 3: cross-validation and training; writes `model_osv.joblib` |
+| `code/git_service.py` | Everything that runs git: downloads commits from GitHub and reads the code files they changed |
+| `code/file_rules.py` | Which files of a commit the model sees: the filters by name and the size limits |
+| `code/model_service.py` | Loads the trained model and scores commits with it. Training and `commit_filter.py` both use it |
+| `code/commit_filter.py` | Uses the trained model: decides if a commit should be skipped or forwarded to a stronger model |
+| `code/cli.py` | The commands and their options. For now only `check`, which decides about one commit on GitHub |
+| `code/command_handlers.py` | One function for each command in `cli.py`: calls the other files and prints the result |
 | `code/check_labels.py` | Checks a built dataset: ordinary rows that are known fixes, and how strong the evidence behind the fix rows is |
 | `osv_run/` | All data and outputs, kept apart from the code (not in git) |
 
@@ -22,7 +28,7 @@ Build the image and open a shell as described in [DOCKER.md](DOCKER.md).
 
 `requirements.txt` lists the direct dependencies. `requirements-lock.txt` pins the exact versions of those and of everything they need, and the image is built from it. After changing it, rebuild the image.
 
-Keep the scripts together in `research/code/`: `build_dataset_osv.py` imports the file filters from `commit_analyzer.py`, so training and usage filter files by name in the same way. The size limits are different: the dataset keeps at most 15 files per commit, up to 120,000 characters each, and `commit_analyzer.py` uses up to 40 files, up to 400,000 characters each.
+Keep the scripts together in `research/code/`: `build_dataset_osv.py` and `commit_filter.py` both read a commit's files with `read_code_files` from `git_service.py`, so training and usage see the same files: at most 15 code files per commit, up to 120,000 characters each. The filters and the limits are in `file_rules.py`; changing them also changes the next dataset.
 
 ## Running
 In the container's shell, from `research/code/`:
@@ -101,6 +107,20 @@ The other flags (`--threads`, `--depth`, `--max-pos-per-repo`, `--max-repos`, `-
 
 Flags available only when running `build_dataset_osv.py` directly (the pipeline does not pass them): `--workdir`, `--neg-per-pos` (default 2), `--offset N` (skip the first N repos, e.g. for a separate hold-out set), `--dry-run`, `--skip` (repos to leave out, by default the very large `tensorflow/tensorflow` and `pytorch/pytorch`), `--seed`, `--any-ecosystem`.
 
+## Checking a commit
+Once there is a trained model, paste the link of a commit on GitHub. In the container's shell, from `research/code/`:
+```
+python cli.py check https://github.com/owner/name/commit/<full sha>
+```
+It downloads only that commit and its parent, prints the decision and deletes the download. For example:
+```
+forward   score 0.551   above the skip line
+```
+- `forward` means the commit is worth sending to the stronger model. It doesn't mean that the commit is a security fix. `skip` means it isn't worth sending.
+- There is no score when the decision was made without the model, for example when the message names an advisory, or when the commit is a merge.
+- The link must have the full sha (40 characters). Links from a pull request (`.../pull/12/commits/<full sha>`) work too.
+- It uses `model_osv.joblib` from `research/osv_run/`. Another folder: `--workdir`.
+
 ## If the download fails
 Open `https://osv-vulnerabilities.storage.googleapis.com/PyPI/all.zip` in a browser and save the file in `research/code/` (the container sees only the repository folder, not your Downloads folder). Then run, from `research/code/` in the container's shell:
 `python run_osv_pipeline.py --zip all.zip`
@@ -141,4 +161,4 @@ Extra fields that training ignores: every row has `commit_date` and `author_date
 - A record without a commit link cannot be used, and a link with a short sha that cannot be completed is dropped (statistics are printed at the start of the run).
 - Repos that were deleted or became private are skipped. Results change slightly between runs because OSV and GitHub change.
 - If you change dataset parameters (for example `--strict` or `--depth`) on an existing folder, the old dataset and the `.done` file stay. To start from scratch, use a new `--workdir`.
-- Training writes `osv_run/model_osv.joblib`. It does not touch `research/code/model.joblib`, the model `commit_analyzer.py` loads (the path is fixed in the code), unless you point `--out` at it. To use a new model there, copy `osv_run/model_osv.joblib` to that name, keeping a backup of any existing one.
+- `commit_filter.py` needs a model with a `skip` threshold. Models trained before 2027-01-01 don't have one and must be trained again.

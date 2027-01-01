@@ -31,6 +31,7 @@ import warnings
 from collections import Counter
 
 import security_patch_detector as spd
+from dataset_types import FileChange
 from feature_types import StructFeatures, Tokens
 
 MAX_TEXT_CHARS = 60_000
@@ -143,7 +144,7 @@ def _delta_tokens(before: Counter, after: Counter, prefix: str, lower: bool = Fa
     return out
 
 
-def commit_features(files: list[dict], families=None) -> tuple[str, StructFeatures]:
+def commit_features(files: list[FileChange], families=None) -> tuple[str, StructFeatures]:
     """files: [{'path','before','after'}, ...]  ->  (text_document, struct_features).
     `families`: restrict the text to these families (default: keep everything)."""
     toks: Tokens = []

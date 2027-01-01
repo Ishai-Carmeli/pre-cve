@@ -18,7 +18,7 @@ Sorted by when each issue starts to matter:
 | Before changing `features.py` | 7, 8 | we could train on old or empty features without noticing |
 | Before comparing settings (`C`, `min_df`, ...) | 11, 18, 26 | so we can trust the scores, and know which settings gave them |
 | Before building the dataset again | 12, 20 | both can add fixes to it |
-| Before the website uses the analyzer | 13, 14, 17, 27, 44 | it has to run the model, on the same files as in training, with few false alarms |
+| Before the website uses the filter | 48, 49, 50, 51 | so it doesn't lose fixes without anyone noticing |
 
 ## High
 
@@ -41,7 +41,7 @@ Sorted by when each issue starts to matter:
 - **Possible fix:** pass `autojunk=False`. It isn't slow: comparing the whole dataset both ways took 12 seconds. It can still mark too much in very repetitive files.
 
 ### 4. The choice of files in large commits can miss the fix
-- **Where:** [build_dataset_osv.py:287](code/build_dataset_osv.py#L287), `record`
+- **Where:** [file_rules.py:33](code/file_rules.py#L33), `select_files`
 - **Problem:** only 15 files are kept per commit, "largest change first". The size is measured as the difference in file length, so a file whose content changed but whose length didn't is ranked last.
 - **Effect:** the file with the actual fix may be dropped. At most 159 commits (2.1%), 43 of them security fixes, are affected: those are the ones with 15 files in the dataset. Some of them may really have had exactly 15.
 - **Possible fix:** rank by the number of changed lines.
@@ -77,7 +77,7 @@ Sorted by when each issue starts to matter:
 - **Possible fix:** train without comments and docstrings, and compare the scores.
 
 ### 20. Fixes linked only through a pull request are not used
-- **Where:** [build_dataset_osv.py:77](code/build_dataset_osv.py#L77), `_COMMIT_URL`
+- **Where:** [git_service.py:33](code/git_service.py#L33), `COMMIT_LINK`
 - **Problem:** only links to a commit on GitHub are used. This is on purpose (see [osv_record_format.MD](code/osv_record_format.MD)), but a pull request link also leads to the fix.
 - **Effect:** 374 vulnerabilities have no commit link in any advisory but do link to a pull request (405 different ones). That could add up to 405 fixes to the current 2,531. Links to commits on other sites, such as GitLab, would add only about 40 vulnerabilities.
 - **Possible fix:** fetch the pull request's commits from GitHub (`refs/pull/<number>/head`).
@@ -186,17 +186,17 @@ Sorted by when each issue starts to matter:
 - **Effect:** none on the results, but it can mislead a reader.
 - **Possible fix:** correct the comment.
 
-### 13. Different file limits in the dataset and in the analyzer
-- **Where:** [commit_analyzer.py:66](code/commit_analyzer.py#L66), `MAX_FILE_BYTES` and `MAX_SOURCE_FILES`; [build_dataset_osv.py:69](code/build_dataset_osv.py#L69), `MAX_FILE` and `MAX_FILES`
+### 13. Different file limits in the dataset and in the analyzer (fixed 2027-01-01)
+- **Where:** `commit_analyzer.py`, line 66 (deleted), `MAX_FILE_BYTES` and `MAX_SOURCE_FILES`; `build_dataset_osv.py`, `MAX_FILE` and `MAX_FILES` (now in `file_rules.py`)
 - **Problem:** the dataset keeps at most 15 files per commit, up to 120,000 characters each. `commit_analyzer.py` gives the model up to 40 files, up to 400,000 characters each. The description at the top of `build_dataset_osv.py` says both filter exactly the same files, but only the filters by file name are shared.
 - **Effect:** none today, because the analyzer isn't part of training. When we use the model through it, large commits will look different from the ones the model learned from.
-- **Possible fix:** use the same limits in both files.
+- **Fix:** `commit_analyzer.py` was replaced by `commit_filter.py`, and the limits are now only in `file_rules.py`, which the dataset builder uses too.
 
-### 14. The analyzer works without the model and doesn't warn
-- **Where:** [commit_analyzer.py:48](code/commit_analyzer.py#L48), `load_model`
+### 14. The analyzer works without the model and doesn't warn (fixed 2027-01-01)
+- **Where:** `commit_analyzer.py`, line 48 (deleted), `load_model`
 - **Problem:** it looks for `research/code/model.joblib`. That file doesn't exist now, so the verdict comes only from the hand-written rules. The only sign is `score=` instead of `p=` in the output.
 - **Effect:** none on training. But someone who tries the analyzer can think they are testing the model.
-- **Possible fix:** print a warning when the model is missing.
+- **Fix:** `commit_analyzer.py` was replaced by `commit_filter.py`, which stops with an error if the model is missing.
 
 ### 15. The "text model" also gets `struct`
 - **Where:** [train_model.py:81](code/train_model.py#L81), `fit_models`
@@ -210,35 +210,35 @@ Sorted by when each issue starts to matter:
 - **Effect:** none until someone edits the code. Then the only sign of a mistake may be slightly different scores.
 - **Possible fix:** start with one test for `commit_features`, using the `yaml.load` example in [commit_features.md](code/commit_features.md), which already lists every expected token. Compare the tokens without their order: `K:` and `S:` tokens can come out in a different order on every run.
 
-### 17. The code that reads a commit exists twice
-- **Where:** [build_dataset_osv.py:253](code/build_dataset_osv.py#L253), `record`, and [commit_analyzer.py:208](code/commit_analyzer.py#L208), `analyze_commit`
-- **Problem:** each has its own git calls, file limits and loop over the changed files. The dataset builder also imports its file filters (`_TEST_RE` and others) from the analyzer, so changing them there changes the next dataset.
-- **Effect:** the limits are already different (issue 13).
-- **Possible fix:** move the filters, the limits and the code that reads the files into one module that both use.
+### 17. The code that reads a commit exists twice (fixed 2027-01-01)
+- **Where:** `build_dataset_osv.py`, `record`, and `commit_filter.py`, `read_code_files`
+- **Problem:** each has its own git calls, file limits and loop over the changed files. The dataset builder also imports `is_code_file` from `commit_filter.py`, so changing it there changes the next dataset.
+- **Effect:** none today: both read the same files in the 38 commits we compared. They can drift apart if only one is changed.
+- **Fix:** the code that reads the files is now only in `git_service.py`, and the filters and limits only in `file_rules.py`. Both use them.
 
 ### 18. Training settings are fixed in the code and not recorded
-- **Where:** [train_model.py:72](code/train_model.py#L72), `fit_models`, and [train_model.py:39](code/train_model.py#L39), `W_LR`
+- **Where:** [train_model.py:72](code/train_model.py#L72), `fit_models`, and [model_service.py:17](code/model_service.py#L17), `W_LR`
 - **Problem:** `C`, `min_df`, `max_df` and the 85/15 blend can only be changed by editing the file, and `train_osv.log` doesn't show them. `W_LR` isn't saved with the model either, so changing it also changes the predictions of models that are already trained, but not their thresholds.
 - **Effect:** none today. When we compare settings, we won't know which values gave which log.
 - **Possible fix:** make them flags, print them in the log, and save `W_LR` in the model file.
 
 ### 25. The rules baseline is weaker than the real rules tool
 - **Where:** [train_model.py:148](code/train_model.py#L148), `baseline`, and [features.py:231](code/features.py#L231), `rule_total`
-- **Problem:** the row `hand-written rules` in `train_osv.log` only adds up the code rules for Python files. The real tool, `commit_analyzer.py`, also uses Bandit, the commit message, rules for other languages, and signs that a commit is not a fix.
+- **Problem:** the row `hand-written rules` in `train_osv.log` only adds up the code rules for Python files. The full rules tool, `commit_analyzer.py` (deleted 2027-01-01, still in the git history), also used Bandit, the commit message, rules for other languages, and signs that a commit is not a fix.
 - **Effect:** none on the model. But the main README compares the model with this baseline (21% against 4% of the fixes, at 1% false alarms), and the real tool may do better than 4%. For example, 775 commits (10.3%), 257 of them fixes, have no Python file, so their baseline score is always 0.
 - **Possible fix:** run the real tool on the same commits, without the commit message (the model doesn't see it either), or say in the README that the baseline is simplified.
 
 ### 26. The same commits are used to choose settings and to report scores
-- **Where:** [train_model.py:39](code/train_model.py#L39), `W_LR`, and [train_model.py:163](code/train_model.py#L163), `thresholds`
+- **Where:** [model_service.py:17](code/model_service.py#L17), `W_LR`, and [train_model.py:163](code/train_model.py#L163), `thresholds`
 - **Problem:** no commits are kept aside for a final check. If we try many values of `C` or `min_df` and keep the best one, its score will look a little better than the model really is, because we picked it for doing well on these commits.
 - **Effect:** probably small today, because only the blend, the token families and the thresholds were chosen this way.
 - **Possible fix:** keep some repos aside until the final check. `--offset` in `build_dataset_osv.py` was made for this.
 
-### 27. The analyzer doesn't use the skip line
-- **Where:** [commit_analyzer.py:289](code/commit_analyzer.py#L289), `_apply_model`
+### 27. The analyzer doesn't use the skip line (fixed 2027-01-01)
+- **Where:** `commit_analyzer.py`, line 289 (deleted), `_apply_model`
 - **Problem:** the model is a first filter: commits below the `skip` threshold should be skipped, and the rest forwarded to a stronger model. The analyzer still gives a final yes/no answer, `SECURITY_UPDATE` or `NOT_SECURITY`, with the `binary` threshold (0.455). That one has the best F1 on our dataset, where a third of the commits are fixes. In real repos, fixes are much rarer.
 - **Effect:** none today, because there is no `model.joblib` (issue 14). With the current model, `binary` is wrong for both uses. As a filter, it loses 29% of the fixes, against 14% at the skip line (86% recall). As a final answer, it flags 19% of the ordinary commits, so if 2% of the commits are fixes, only about 7 of every 100 alerts would be real.
-- **Possible fix:** return skip or forward, using `thresholds["skip"]`, and then remove `binary` from `train_model.py` and `model_types.py`. The model has to be trained again first, because the saved one has no `skip` threshold.
+- **Fix:** `commit_analyzer.py` was replaced by `commit_filter.py`, which returns skip or forward. `binary` is still calculated for the table in the log.
 
 ### 28. An interrupted download looks complete
 - **Where:** [download_osv.py:115](code/download_osv.py#L115), `main`
@@ -266,7 +266,6 @@ Sorted by when each issue starts to matter:
 
 ### 32. Docs that are out of date
 - **Where and problem:**
-  - `build_dataset_osv.py`, line 31: training and use don't filter "exactly the same files" (issue 13).
   - `Notes.MD`, line 28: commit `d35cdec` isn't in the git history any more. The same change is now `c2abc37`.
   - `requirements.txt`, `build_dataset_osv.py` and `download_osv.py` mention `build_dataset.py`, which isn't in the repo.
 - **Effect:** none on the results, but they can mislead a reader.
@@ -278,7 +277,6 @@ Sorted by when each issue starts to matter:
   - [features.py:182](code/features.py#L182): each version of a Python file is parsed 5 times. It makes the features slower to build, but doesn't change them.
   - [train_model.py:36](code/train_model.py#L36): all warnings are hidden, so we won't see it if training has a problem. The current text model did finish normally (6 steps of the 3,000 allowed).
   - [run_osv_pipeline.py:69](code/run_osv_pipeline.py#L69): a relative path in `--zip` works only when you run from `research/code/`.
-  - [commit_analyzer.py:185](code/commit_analyzer.py#L185): the first half of the line can never run (`if False`).
   - [understand_data.py](code/understand_data.py): a one-time script. `dataset_osv.log` already shows almost the same counts.
 - **Effect:** none on the results.
 - **Possible fix:** clean each one when we work on that file.
@@ -295,20 +293,50 @@ Sorted by when each issue starts to matter:
 - **Effect:** none on a full run, which uses all the repos. Two trials with `--max-repos 10` on 2026-12-30, from two downloads, shared only `onionshare/onionshare`. It matters for a hold-out set (issue 26): with `--offset 900` on the download of 2026-12-30, 208 of the 265 repos are among the first 900 of the download of 2026-11-17, so a model trained on those has already seen them.
 - **Possible fix:** order the repos by a hash of their name, so a new repo doesn't move the others, or save the list of hold-out repos in a file.
 
-### 44. The analyzer skips files with non-English names
-- **Where:** [commit_analyzer.py:184](code/commit_analyzer.py#L184), `_changed_files`
+### 44. The analyzer skips files with non-English names (fixed 2027-01-01)
+- **Where:** `commit_analyzer.py`, line 184 (deleted), `_changed_files`
 - **Problem:** git prints a name such as `café.py` in quotes, as `"caf\303\251.py"`. That doesn't end with `.py`, so the file is skipped as if it weren't code. The dataset builder turns this off (`core.quotepath=false` in `record`), but the analyzer doesn't.
 - **Effect:** none on training. In a test commit that changed `café.py` and `plain.py`, the builder read both files and the analyzer only `plain.py`, with `files_skipped` = 1. Names like this are probably rare, and we haven't counted them.
-- **Possible fix:** pass `-c core.quotepath=false` in the analyzer too, or use one function for both (issue 17).
+- **Fix:** `commit_analyzer.py` was replaced by `commit_filter.py`, which passes `core.quotepath=false`.
 
 ### 45. Five `# type: ignore` hide wrong type stubs
-- **Where:** [train_model.py:88](code/train_model.py#L88) and [train_model.py:91](code/train_model.py#L91), `fit_models`; [train_model.py:101](code/train_model.py#L101) to [train_model.py:103](code/train_model.py#L103), `predict`
+- **Where:** [train_model.py:92](code/train_model.py#L92) and [train_model.py:95](code/train_model.py#L95), `fit_models`; [model_service.py:36](code/model_service.py#L36) to [model_service.py:38](code/model_service.py#L38), `predict`
 - **Problem:** scikit-learn and scipy ship no type information (no `py.typed`). The checker uses the hand-written stubs bundled with Pylance (`stubs/sklearn`), and they are wrong in three places. `DictVectorizer.transform` is typed as not accepting a list of dicts, but it does. `predict_proba` and `fit` accept only the old `spmatrix`, but `hstack(...).tocsr()` returns `csr_array`. `DictVectorizer.transform` is typed as returning `ndarray | spmatrix`, so `.toarray()` looks like it doesn't exist. The five `# type: ignore` comments silence these errors, and they would also hide a real type mistake on the same lines.
 - **Effect:** none on the results. The ignores are only comments.
 - **Possible fix:** convert at the boundary with `csr_matrix(...)` and pass `iter(struct)` to `transform`, so that no ignore is needed. Or add a local stub file that corrects the three signatures.
 
 ### 47. The strongest words are ranked by weight only
-- **Where:** [train_model.py:226](code/train_model.py#L226), the two word lists in `main`, and [print_weights.py](code/print_weights.py)
+- **Where:** [train_model.py:214](code/train_model.py#L214), the two word lists in `main`, and [print_weights.py](code/print_weights.py)
 - **Problem:** a column adds `weight * value` to a commit's score, but the lists sort by the weight alone. Rare words have a higher `idf`, so a higher value, and `struct` columns are on a different scale from words. So a large weight can have a small effect, and the other way around.
 - **Effect:** none on the results, but the order of the lists can mislead. In the `yaml.load` example of `feature_types.py`, `rule_total` has a weight of +3.44 and adds 1.28, while `rule:unsafe-yaml-load` has a weight of +1.65 and adds 1.65. `A:~redirect` (+3.07) and `A:~get` (-2.88) have weights of almost the same size, but with the same number of repeats in the same commit, `A:~redirect` pushes about 2.3 times harder. The lists are still good for the direction of a word, and for spotting strange words such as `P:fickle.py`.
 - **Possible fix:** for each column, print the average `weight * value` in the commits that contain it, and the number of those commits. That also allows comparing words with `struct`, which the lists in the log leave out.
+
+### 48. A fix in a very large file is skipped
+- **Where:** [file_rules.py:32](code/file_rules.py#L32), `select_files`
+- **Problem:** files over 120,000 characters are left out, as in the dataset. If a commit changes only such files, nothing is left to score, and the commit is skipped with the reason "no code files to score", the same as a commit that changes only docs.
+- **Effect:** none today, because nothing uses the filter yet. Later, a fix like this would be lost without anyone noticing. We haven't counted how many there are.
+- **Possible fix:** forward these commits to the stronger model, with their own reason.
+
+### 49. A file that git can't read is skipped without a message
+- **Where:** [git_service.py:150](code/git_service.py#L150), `read_code_files`
+- **Problem:** if `git show` fails for a file, the file is left out and nothing is printed. This is right for a submodule with a name like `chart.js`, which has no text to read. But any other failure, such as a damaged repo, looks the same.
+- **Effect:** none today. The dataset builder always did this, and nothing uses the filter yet. Later, a commit could be skipped as "no code files to score" because of a git error.
+- **Possible fix:** skip only submodules (`git diff-tree --raw` shows them with mode 160000), and let every other error stop the check.
+
+### 50. Fixes that the filter can lose because of merges and shallow clones
+- **Where:** [commit_filter.py:40](code/commit_filter.py#L40), `check_commit`
+- **Problem:** a commit without exactly one parent is skipped. In a shallow clone (`git clone --depth 1`), the oldest downloaded commit looks like it has no parent, so a fix there is skipped as "merge or first commit". And a fix written inside the merge itself, while solving a conflict, isn't in any of the commits it brings in.
+- **Effect:** none today, because nothing uses the filter yet. In a small test, the same `yaml.safe_load` fix was skipped with `--depth 1` and forwarded with `--depth 2`.
+- **Possible fix:** the website downloads at least one commit more than it checks. In the filter, return a separate reason for a commit that is at the edge of a shallow clone (git lists these in `.git/shallow`).
+
+### 51. The filter doesn't use the message "Merge commit from fork"
+- **Where:** [commit_filter.py:36](code/commit_filter.py#L36), the `ADVISORY_ID` check in `check_commit`
+- **Problem:** GitHub seems to write this message by default when a fix made in a private copy of the repo is merged. It has no advisory ID, so a real merge with this message is skipped as "merge or first commit", and a squash merge depends only on the model's score. The older message, `Merge pull request from GHSA-...`, is already forwarded because of its ID.
+- **Effect:** none today, because nothing uses the filter yet. In the dataset, 135 of the 2,531 fixes (5.3%) start with this message, and only 2 of the 5,046 ordinary commits. These are all squash merges, because the dataset drops real merges (issue 12). Our fixes come from published advisories, so the message may be less common in real traffic.
+- **Possible fix:** next to the advisory ID check, forward a commit whose message starts with `Merge commit from fork`, with the reason "merged from a private fork".
+
+### 52. The sha isn't checked before it goes to git (fixed 2027-01-01)
+- **Where:** [commit_filter.py](code/commit_filter.py), `check_github_commit`
+- **Problem:** the sha is passed to `git fetch` as it is. Text that starts with `--`, such as `--upload-pack=...`, is read by git as an option and not as a commit.
+- **Effect:** none today, because we choose the shas ourselves. In a test with `--upload-pack=...`, nothing ran and the check ended with a `RuntimeError`, but we tested only that option. It matters if the website takes a sha that a visitor typed.
+- **Fix:** `check_github_commit` accepts only 40 characters of 0-9 and a-f, and raises a `ValueError` for anything else.

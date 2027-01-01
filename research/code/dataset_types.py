@@ -59,6 +59,21 @@ strongest evidence (git_range, else fix_ref, else web_ref), so the three counts 
 of unique fix commits."""
 
 
+# --------------------------------------------------------------------------- reading a commit
+class CommitInfo(TypedDict):
+    """What git knows about one commit, without its files."""
+    # the full sha
+    sha: str
+    # shas of the commits just before it: none for the first commit, two or more for a merge
+    parents: list[str]
+    # the whole commit message
+    message: str
+    # committer date (ISO 8601)
+    commit_date: str
+    # author date (ISO 8601): when the change was first written
+    author_date: str
+
+
 # --------------------------------------------------------------------------- the output dataset
 class FileChange(TypedDict):
     """One changed code file of a commit."""

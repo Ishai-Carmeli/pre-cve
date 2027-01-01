@@ -4,7 +4,7 @@ model_types.py - names for the data shapes of the trained models in train_model.
 Type hints only: they don't change what the scripts do. VS Code uses them to show what a variable
 holds when you hover over it.
 """
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.feature_extraction import DictVectorizer
@@ -31,5 +31,28 @@ class Thresholds(TypedDict):
     """The scores that decide what happens to a commit. Saved in the model file together with the models."""
     # a commit that scores below this is skipped; all the others are forwarded to the stronger model
     skip: float
-    # the best F1 on our dataset. Only commit_analyzer.py uses it, until it uses skip instead
+    # the best F1 on our dataset. Only the table in the training log uses it
     binary: float
+
+
+class SavedModel(TypedDict):
+    """The content of the model file that train_model.py writes."""
+    models: FittedModels
+    thresholds: Thresholds
+    # the token families used in training, e.g. ("base", "path"). New commits must use the same ones
+    families: tuple[str, ...]
+    # number of commits it was trained on
+    n_train: int
+    # the assumed share of fixes in real life
+    prior: float
+
+
+class CommitDecision(TypedDict):
+    """What check_commit() in commit_filter.py decided about one commit."""
+    # the full sha
+    sha: str
+    # "forward" = send it to the stronger model
+    decision: Literal["skip", "forward"]
+    # the model's score; None if the commit was decided without the model
+    probability: float | None
+    reason: str

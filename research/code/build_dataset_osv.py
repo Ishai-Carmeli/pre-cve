@@ -28,7 +28,7 @@ How it works
      not known). Append everything to the output.
   Safe to stop (Ctrl-C) and run again: finished repos are remembered in <out>.done and skipped.
 
-Keep it next to commit_analyzer.py (it imports the file filters from there, so training and use filter
+Keep it next to git_service.py (it reads the code files of a commit, so training and use read
 exactly the same files). Inputs and outputs are in research/osv_run/, the same folder run_osv_pipeline.py
 uses, wherever the command is run from; --workdir picks another folder:
 
@@ -44,66 +44,24 @@ import json
 import os
 import random
 import re
-import shutil
-import stat
-import subprocess
 import sys
 import tempfile
 import threading
-import time
 from collections import Counter
-from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 
-try:
-    from commit_analyzer import CODE_EXT, _DOC_RE, _TEST_RE, _VENDOR_RE
-except ImportError as e:                                             # pragma: no cover
-    sys.exit(f"cannot import commit_analyzer ({e}).\nKeep this file next to commit_analyzer.py "
-             f"and install requirements.txt first.")
-
-from dataset_types import (DatasetRow, Evidence, EvidenceCounts, FileChange, FixInfo, FixLink, Fixes, MalStats,
+from dataset_types import (DatasetRow, Evidence, EvidenceCounts, FixInfo, FixLink, Fixes, MalStats,
                            OsvRecord, OsvStats, RepoFixes, RepoResult, RepoStats)
+from git_service import (create_temp_repo, delete_temp_repo, fetch_commit, is_repo_unavailable, list_earlier_commits,
+                         parse_commit_link, parse_repo_link, read_code_files, read_commit)
 from my_logger import start_logging
 
-ENV = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="true")   # never wait for a password
-MAX_FILE = 120_000          # skip files bigger than this many characters
-MAX_FILES = 15              # keep at most this many files (largest change first) per commit
 LOCK = threading.Lock()
 # research/osv_run: default folder for all inputs and outputs (the same as run_osv_pipeline.py). Found from
 # this file's location, so it does not depend on the folder the command is run from
 DEFAULT_WORKDIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "osv_run")
 
-_REPO_URL = re.compile(r"https?://(?:www\.)?github\.com/([\w.-]+/[\w.-]+?)(?:\.git)?/?$")
-_COMMIT_URL = re.compile(r"https?://(?:www\.)?github\.com/([\w.-]+/[\w.-]+?)(?:\.git)?/"
-                         r"(?:commit/|pull/\d+/commits/)([0-9a-fA-F]{7,40})(?![0-9A-Za-z])")
 _HEX = re.compile(r"^[0-9a-f]{7,40}$")
-_ANY_REPO = re.compile(r"https?://(?:www\.)?github\.com/([\w.-]+/[\w.-]+?)(?:\.git)?(?:[/#?].*)?$", re.I)
-_GONE = re.compile(r"not found|could not read Username|Authentication failed|access denied|"
-                   r"Repository unavailable|DMCA|disabled", re.I)
-_TRANSIENT = re.compile(r"timed out|timeout|unable to access|Connection|reset|RPC failed|early EOF|"
-                        r"HTTP/2|\b50[0234]\b|\b429\b|rate limit", re.I)
-
-
-# --------------------------------------------------------------------------- git helpers
-def sh(cwd: str, *args: str, timeout_sec: int = 240) -> str:
-    p = subprocess.run(["git", "-C", cwd, *args], capture_output=True, timeout=timeout_sec, env=ENV)
-    if p.returncode:
-        raise RuntimeError(p.stderr.decode("utf-8", "replace")[:300])
-    return p.stdout.decode("utf-8", "replace")
-
-
-def fetch(cwd: str, sha: str, depth: int, tries: int = 3) -> str | None:
-    """git fetch of one commit, with a few retries for network hiccups."""
-    for i in range(tries):
-        try:
-            return sh(cwd, "fetch", "-q", f"--depth={depth}", "origin", sha, timeout_sec=300)
-        except subprocess.TimeoutExpired:
-            if i == tries - 1:
-                raise
-        except RuntimeError as e:
-            if i == tries - 1 or not _TRANSIENT.search(str(e)):
-                raise
-        time.sleep(2 * (i + 1))
 
 
 # --------------------------------------------------------------------------- OSV -> fix commits
@@ -119,18 +77,18 @@ def extract_fixes(rec: OsvRecord, strict: bool = False, stats: OsvStats | None =
     for a in rec.get("affected") or []:
         for rg in a.get("ranges") or []:
             if rg.get("type") == "GIT" and rg.get("repo"):
-                m = _REPO_URL.match(str(rg["repo"]).strip())
-                if not m:
+                repo = parse_repo_link(str(rg["repo"]))
+                if repo is None:
                     continue
                 for e in rg.get("events") or []:
                     fx = str(e.get("fixed", "")).strip().lower()
                     if _HEX.match(fx):
-                        out.append((m.group(1).lower(), fx, "git_range"))
+                        out.append((repo, fx, "git_range"))
     for ref in rec.get("references") or []:
         if not isinstance(ref, dict):
             continue
-        m = _COMMIT_URL.match(str(ref.get("url", "")).strip())
-        if not m:
+        commit = parse_commit_link(str(ref.get("url", "")))
+        if commit is None:
             continue
         if ref.get("type") == "INTRODUCED":          # the commit that created the bug, never the fix
             if stats is not None:
@@ -139,7 +97,8 @@ def extract_fixes(rec: OsvRecord, strict: bool = False, stats: OsvStats | None =
         ev: Evidence = "fix_ref" if ref.get("type") == "FIX" else "web_ref"
         if strict and ev == "web_ref":
             continue
-        out.append((m.group(1).lower(), m.group(2).lower(), ev))
+        repo, sha = commit
+        out.append((repo, sha, ev))
     return out
 
 
@@ -148,7 +107,7 @@ def repos_in(rec: OsvRecord) -> set[str]:
     urls = [str(r.get("url", "")) for r in rec.get("references") or [] if isinstance(r, dict)]
     urls += [str(rg.get("repo", "")) for a in rec.get("affected") or [] for rg in a.get("ranges") or []
              if isinstance(rg, dict)]
-    return {m.group(1).lower() for u in urls for m in [_ANY_REPO.match(u.strip())] if m}
+    return {repo for repo in map(parse_repo_link, urls) if repo is not None}
 
 
 def collect_fixes(osv_dir: str, strict: bool = False, any_ecosystem: bool = False,
@@ -252,41 +211,23 @@ def primary_id(ids: set[str]) -> str:
 # --------------------------------------------------------------------------- one commit -> one record
 def record(cwd: str, sha: str, label: int, repo: str, info: FixInfo | None = None) -> DatasetRow | None:
     """Extract one commit into a dict, or None if it is unusable (merge commit, no code files, ...)."""
-    parents = sh(cwd, "rev-list", "--parents", "-n", "1", sha).split()[1:]
-    if len(parents) != 1:
+    commit = read_commit(cwd, sha)
+    if len(commit["parents"]) != 1:
         return None
-    parent = parents[0]
-    try:
-        sh(cwd, "cat-file", "-e", parent + "^{commit}")
-    except RuntimeError:
-        return None
-    msg = sh(cwd, "log", "-1", "--format=%B", sha)
-    dates = sh(cwd, "log", "-1", "--format=%cI%n%aI", sha).split()
-    # the commit's code files that pass the filters, one FileChange each
-    files: list[FileChange] = []
-    listing = sh(cwd, "-c", "core.quotepath=false", "diff-tree", "--no-commit-id", "--name-status", "-r", "-M", sha)
-    for line in listing.splitlines():
-        parts = line.split("\t")
-        st = parts[0][:1]
-        if st not in ("M", "A", "R") or len(parts) < 2:
-            continue
-        old, new = (parts[1], parts[2]) if st == "R" else (parts[1], parts[1])
-        if (not new.lower().endswith(CODE_EXT) or _TEST_RE.search(new)
-                or _DOC_RE.search(new) or _VENDOR_RE.search(new)):
-            continue
-        try:
-            after = sh(cwd, "show", f"{sha}:{new}")
-            before = "" if st == "A" else sh(cwd, "show", f"{parent}:{old}")
-        except RuntimeError:
-            continue
-        if len(after) > MAX_FILE or len(before) > MAX_FILE:
-            continue
-        files.append({"path": new, "status": st, "before": before, "after": after})
+    files = read_code_files(cwd, sha, commit["parents"][0])
     if not files:
         return None
-    files.sort(key=lambda f: -abs(len(f["after"]) - len(f["before"])))
-    rec: DatasetRow = {"repo": repo, "sha": sha, "label": label, "vuln": None, "message": msg, "files": files[:MAX_FILES],
-           "commit_date": dates[0] if dates else None, "author_date": dates[1] if len(dates) > 1 else None}
+    rec: DatasetRow = {
+        "repo": repo,
+        "sha": sha,
+        "label": label,
+        "vuln": None,
+        "message": commit["message"],
+        "files": files,
+        # git prints nothing for a date it can't read
+        "commit_date": commit["commit_date"] or None,
+        "author_date": commit["author_date"] or None,
+    }
     if info:
         rec.update({"vuln": primary_id(info["ids"]), "vulns": sorted(info["ids"]),
                     "published": info["published"] or None, "evidence": sorted(info["evidence"])})
@@ -294,17 +235,6 @@ def record(cwd: str, sha: str, label: int, repo: str, info: FixInfo | None = Non
 
 
 # --------------------------------------------------------------------------- one repo
-def _force_remove(func: Callable[[str], object], path: str, exc: BaseException) -> None:
-    """shutil.rmtree error handler. git makes its object files read-only and Windows refuses to delete
-    those, so clear the read-only flag and try again. A path that still fails is left behind; work_repo
-    counts the folder as "tmp_not_removed"."""
-    try:
-        os.chmod(path, stat.S_IWRITE)
-        func(path)
-    except OSError:
-        pass
-
-
 def _dir_bytes(path: str) -> int:
     """Total size in bytes of all the files under `path` (a repo's temp git folder)."""
     size = 0
@@ -330,11 +260,9 @@ def work_repo(repo: str, shas: RepoFixes, all_fixes: set[str], neg_per_pos: int,
     """Fetch one repo's fix commits (label 1) + random earlier commits (label 0); append to out_path.
     `shas` are the fixes to fetch (at most --max-pos-per-repo of them); `all_fixes` are all the repo's known
     fix shas, none of which is ever taken as an ordinary commit."""
-    tmp = tempfile.mkdtemp(prefix="osv_ds_")
+    tmp = create_temp_repo(repo)
     got: RepoStats = Counter()
     try:
-        sh(tmp, "init", "-q")
-        sh(tmp, "remote", "add", "origin", f"https://github.com/{repo}")
         # rows for the fix commits (label 1)
         recs: list[DatasetRow] = []
         # rows for the ordinary commits (label 0)
@@ -347,11 +275,11 @@ def work_repo(repo: str, shas: RepoFixes, all_fixes: set[str], neg_per_pos: int,
             try:
                 # only the first fix is fetched with real history; every later "fetch --depth" re-cuts the
                 # shallow boundary and would remove that history, so the ordinary commits are taken right now
-                fetch(tmp, sha, 2 if have_history else depth)
-                full = sh(tmp, "rev-parse", sha + "^{commit}").strip()
+                fetch_commit(tmp, sha, 2 if have_history else depth)
+                full = read_commit(tmp, sha)["sha"]
             except Exception as e:
                 got["fix_fetch_failed"] += 1
-                if not have_history and _GONE.search(str(e)):
+                if not have_history and is_repo_unavailable(e):
                     got["repo_unavailable"] += 1          # deleted / private repo: do not try the other fixes
                     break
                 continue
@@ -373,7 +301,7 @@ def work_repo(repo: str, shas: RepoFixes, all_fixes: set[str], neg_per_pos: int,
                 # shas of the commits before the first fix, newest first (before shuffling)
                 hist: list[str] = []
                 try:
-                    hist = sh(tmp, "rev-list", "--no-merges", "-n", str(depth), full + "^").split()
+                    hist = list_earlier_commits(tmp, full, max_count=depth)
                 except Exception:
                     pass
                 random.Random(full).shuffle(hist)
@@ -402,9 +330,7 @@ def work_repo(repo: str, shas: RepoFixes, all_fixes: set[str], neg_per_pos: int,
     finally:
         # what this repo put on disk, measured just before its folder is deleted
         got["tmp_bytes"] = _dir_bytes(tmp)
-        shutil.rmtree(tmp, onexc=_force_remove)
-        # still there = something could not be deleted even after clearing read-only (e.g. a locked file)
-        if os.path.exists(tmp):
+        if not delete_temp_repo(tmp):
             got["tmp_not_removed"] += 1
     return repo, got
 
