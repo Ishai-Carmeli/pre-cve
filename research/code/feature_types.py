@@ -84,7 +84,7 @@ Example: two commits, each changing one file. "-" means the name isn't in the di
         rule_total                6       0
 
 Counts are stored as ln(1 + count): 0.69 is 1, 1.10 is 2, 1.39 is 3. A minus sign means a decrease.
-What the names in sections 1-3 mean: commit_features.md. The rules of section 4: security_patch_detector.py."""
+What the names in sections 1-3 mean: commit_features.md. The rules of section 4: security_rules.py."""
 
 
 class FeatureCache(TypedDict):

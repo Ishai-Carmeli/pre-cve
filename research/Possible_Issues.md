@@ -95,7 +95,7 @@ Sorted by when each issue starts to matter:
 - **Possible fix:** write patterns for each language, or count only Python files.
 
 ### 23. Some rules match calls they shouldn't
-- **Where:** [security_patch_detector.py:358](code/security_patch_detector.py#L358) and [security_patch_detector.py:385](code/security_patch_detector.py#L385), `_SWAP_RULES`; [security_patch_detector.py:443](code/security_patch_detector.py#L443), `_KWARG_RULES`
+- **Where:** [security_rules.py:270](code/security_rules.py#L270) and [security_rules.py:297](code/security_rules.py#L297), `_SWAP_RULES`; [security_rules.py:355](code/security_rules.py#L355), `_KWARG_RULES`
 - **Problem:** some rules check only the last word of a call. `urllib.parse.quote()` is for URLs, but it sets off `shlex-quote`, which is about shell commands. `re.escape()` is for regular expressions, but it sets off `html-escape`. `queue.get(timeout=5)` sets off `request-timeout`, which is about network calls.
 - **Effect:** the rules are part of `struct`, so the model gets a wrong signal. `re.escape` is the only reason for 20 of the 96 commits marked `html-escape`, and URL or SQL functions are the only reason for 6 of the 35 marked `shlex-quote`.
 - **Possible fix:** use the full name of the call in these rules.
@@ -107,7 +107,7 @@ Sorted by when each issue starts to matter:
 - **Possible fix:** match whole words, and look at the folders too.
 
 ### 34. Some rules miss the calls they were written for
-- **Where:** [security_patch_detector.py:187](code/security_patch_detector.py#L187), `visit_Call`, and [security_patch_detector.py:404](code/security_patch_detector.py#L404), `_match`
+- **Where:** [security_rules.py:98](code/security_rules.py#L98), `visit_Call`, and [security_rules.py:316](code/security_rules.py#L316), `_match`
 - **Problem:** this is the opposite of issue 23. Decorators without parentheses aren't calls, so removing `@csrf_exempt` or adding `@login_required` sets off nothing, although the rules list both names. Most rules also need the exact full name: `from pickle import loads` with `loads(x)`, and `import yaml as y` with `y.load(x)`, are missed.
 - **Effect:** the `csrf` rule never matched in our dataset. 8 commits, 4 of them fixes, add or remove one of these decorators. We haven't counted the missed imports.
 - **Possible fix:** count decorators as calls, and use the file's imports to find the full name of each call.
@@ -165,7 +165,7 @@ Sorted by when each issue starts to matter:
 ### 7. An old feature cache is reused without a warning
 - **Where:** [train_model.py:56](code/train_model.py#L56), `load`
 - **Problem:** if `features_osv.pkl` exists, it is used even when `features.py` has changed since. `run_osv_pipeline.py` deletes the cache only when the dataset is newer.
-- **Effect:** none until someone edits `features.py` or `security_patch_detector.py`. Then we could train on old features and think we measured the new ones.
+- **Effect:** none until someone edits `features.py` or `security_rules.py`. Then we could train on old features and think we measured the new ones.
 - **Possible fix:** also compare the cache date with those two files. Until then, delete the cache by hand after editing either one.
 
 ### 8. Feature extraction errors are silent
@@ -259,8 +259,8 @@ Sorted by when each issue starts to matter:
 - **Fix:** the file now has only the 16 packages that `requirements.txt` needs, with the same versions, saved as UTF-8. `colorama` is installed only on Windows. Installing it was tested on Linux, but not yet on Windows or Mac.
 
 ### 31. Some files and functions do too many things
-- **Where:** [security_patch_detector.py](code/security_patch_detector.py) (1,104 lines), `main` in [build_dataset_osv.py:413](code/build_dataset_osv.py#L413) (133 lines), `commit_features` in [features.py:131](code/features.py#L131) (103 lines), `main` in [train_model.py:108](code/train_model.py#L108) (77 lines)
-- **Problem:** for example, `security_patch_detector.py` holds the rules, Bandit, Semgrep, the online advisory lookups and a command line. The cross-validation is inside `main` of `train_model.py`, so every experiment has to change `main`.
+- **Where:** `main` in [build_dataset_osv.py:413](code/build_dataset_osv.py#L413) (133 lines), `commit_features` in [features.py:131](code/features.py#L131) (103 lines), `main` in [train_model.py:108](code/train_model.py#L108) (77 lines)
+- **Problem:** for example, the cross-validation is inside `main` of `train_model.py`, so every experiment has to change `main`.
 - **Effect:** none on the results, but changes and tests are harder than they need to be.
 - **Possible fix:** split each one when we have to change it anyway, after it has tests (issue 16).
 

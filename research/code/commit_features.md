@@ -236,7 +236,7 @@ They are stored like `net_lines`: `ln(1 + |n|)`, with the sign put back. Removin
 
 ### Security rules
 
-The groups above count general things, such as lines, `if`s and calls. This group checks whether the commit looks like a **known security fix**. It uses 42 rules, written by hand in [security_patch_detector.py](security_patch_detector.py), and each rule that matches gives points.
+The groups above count general things, such as lines, `if`s and calls. This group checks whether the commit looks like a **known security fix**. It uses 42 rules, written by hand in [security_rules.py](security_rules.py), and each rule that matches gives points.
 
 The complete output of this group for the example at the top:
 

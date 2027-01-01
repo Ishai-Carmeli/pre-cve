@@ -18,7 +18,7 @@ prefix, so a model can be trained on any subset (see FAMILIES / filter_text):
   path  P:         words of the file path (can leak project names - off by default).
 
 struct: numeric features (diff size, statement kinds in added/removed lines, weights of the
-hand-written rules in security_patch_detector that fired, ...).
+hand-written rules in security_rules that fired, ...).
 """
 from __future__ import annotations
 
@@ -30,9 +30,9 @@ import re
 import warnings
 from collections import Counter
 
-import security_patch_detector as spd
 from dataset_types import FileChange
 from feature_types import StructFeatures, Tokens
+from security_rules import extract_features, heuristic_evidence
 
 MAX_TEXT_CHARS = 60_000
 MAX_CTX_CHARS = 20_000
@@ -195,13 +195,13 @@ def commit_features(files: list[FileChange], families=None) -> tuple[str, Struct
         if is_py:
             n_py += 1
             try:
-                ev, _ = spd.heuristic_evidence(before, after)
+                ev, _ = heuristic_evidence(before, after)
             except Exception:
                 ev = []
             for e in ev:
                 if e.weight > 0:
                     rule_w[e.rule_id] = max(rule_w.get(e.rule_id, 0.0), e.weight)
-            fb, fa = spd.extract_features(before), spd.extract_features(after)
+            fb, fa = extract_features(before), extract_features(after)
             if fb.parsed and fa.parsed:
                 struct["ast_same"] += int(fb.normalized_dump == fa.normalized_dump)
                 struct["d_guard"] += fa.guard_count - fb.guard_count

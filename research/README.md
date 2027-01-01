@@ -103,7 +103,7 @@ The other flags (`--threads`, `--depth`, `--max-pos-per-repo`, `--max-repos`, `-
 
 **Important:** `train_model.py` loads an existing cache without checking whether it is up to date. Before training, delete `../osv_run/features_osv.pkl` or give `--cache` a new name in these cases:
 - You rebuilt the dataset. `run_osv_pipeline.py` does this for you.
-- You changed `features.py` or `security_patch_detector.py`. `run_osv_pipeline.py` does **not** notice this.
+- You changed `features.py` or `security_rules.py`. `run_osv_pipeline.py` does **not** notice this.
 
 Flags available only when running `build_dataset_osv.py` directly (the pipeline does not pass them): `--workdir`, `--neg-per-pos` (default 2), `--offset N` (skip the first N repos, e.g. for a separate hold-out set), `--dry-run`, `--skip` (repos to leave out, by default the very large `tensorflow/tensorflow` and `pytorch/pytorch`), `--seed`, `--any-ecosystem`.
 
