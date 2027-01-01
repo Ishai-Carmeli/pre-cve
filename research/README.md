@@ -8,6 +8,7 @@ How to set up the environment, build the dataset from the [OSV](https://osv.dev)
 | `code/download_osv.py` | Step 1: downloads OSV's `PyPI/all.zip` and extracts it to JSON files (one record per file) |
 | `code/build_dataset_osv.py` | Step 2: reads the OSV records, fetches the code from GitHub and builds `dataset_osv.jsonl` |
 | `code/osv_records.py` | Reads the OSV records and finds the fix commits of each repo. No git and no network |
+| `code/commit_collector.py` | Collects the commits of one repo: its fixes and some ordinary commits, as dataset rows |
 | `code/dataset_statistics.py` | Prints the statistics of a dataset build: what was found in the OSV records, what failed, the disk space used, and a check of the labels |
 | `code/train_model.py` | Step 3: cross-validation and training; writes `model_osv.joblib` |
 | `code/git_service.py` | Everything that runs git: downloads commits from GitHub and reads the code files they changed |
@@ -29,7 +30,7 @@ Build the image and open a shell as described in [DOCKER.md](DOCKER.md).
 
 `requirements.txt` lists the direct dependencies. `requirements-lock.txt` pins the exact versions of those and of everything they need, and the image is built from it. After changing it, rebuild the image.
 
-Keep the scripts together in `research/code/`: `build_dataset_osv.py` and `commit_filter.py` both read a commit's files with `read_code_files` from `git_service.py`, so training and usage see the same files: at most 15 code files per commit, up to 120,000 characters each. The filters and the limits are in `file_rules.py`; changing them also changes the next dataset.
+Keep the scripts together in `research/code/`: `commit_collector.py` and `commit_filter.py` both read a commit's files with `read_code_files` from `git_service.py`, so training and usage see the same files: at most 15 code files per commit, up to 120,000 characters each. The filters and the limits are in `file_rules.py`; changing them also changes the next dataset.
 
 ## Running
 In the container's shell, from `research/code/`:

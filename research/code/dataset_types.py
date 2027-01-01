@@ -112,10 +112,10 @@ class DatasetRow(TypedDict):
 
 
 RepoStats = Counter[str]
-"""What happened while downloading one repo (work_repo). Keys:
-"pos" (fix commits written), "neg" (ordinary commits written), "fix_fetch_failed", "fix_unusable",
+"""What happened while downloading one repo (collect_commits). Keys:
+"pos" (fix commits taken), "neg" (ordinary commits taken), "fix_fetch_failed", "fix_unusable",
 "repo_unavailable", "tmp_not_removed" (1 if the repo's temp folder could not be deleted), "tmp_bytes" (the size
 of the repo's temp folder just before it is deleted). main() adds them up over all repos, plus "repo_crashed"."""
 
-# what work_repo returns: (repo "owner/name", its RepoStats)
-RepoResult = tuple[str, RepoStats]
+# what collect_commits returns: (the rows of one repo, its RepoStats)
+RepoResult = tuple[list[DatasetRow], RepoStats]

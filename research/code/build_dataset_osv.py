@@ -28,8 +28,8 @@ How it works
      not known). Append everything to the output.
   Safe to stop (Ctrl-C) and run again: finished repos are remembered in <out>.done and skipped.
 
-Keep it next to git_service.py (it reads the code files of a commit, so training and use read
-exactly the same files). Inputs and outputs are in research/osv_run/, the same folder run_osv_pipeline.py
+osv_records.py does 1 and 2, and commit_collector.py does 3 for one repo. This file runs them for all the repos
+and is the only one that writes the dataset. Inputs and outputs are in research/osv_run/, the same folder run_osv_pipeline.py
 uses, wherever the command is run from; --workdir picks another folder:
 
     python build_dataset_osv.py                         # full run
@@ -44,129 +44,28 @@ import json
 import os
 import random
 import sys
-import threading
 from collections import Counter
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 
-from dataset_statistics import (folder_size, format_size, print_build_summary, print_dataset_check,
-                                print_osv_statistics)
-from dataset_types import DatasetRow, FixInfo, MalStats, RepoFixes, RepoResult, RepoStats
-from git_service import (create_temp_repo, delete_temp_repo, fetch_commit, is_repo_unavailable, list_earlier_commits,
-                         read_code_files, read_commit)
+from commit_collector import collect_commits
+from dataset_statistics import format_size, print_build_summary, print_dataset_check, print_osv_statistics
+from dataset_types import DatasetRow, FixInfo, MalStats, RepoResult, RepoStats
 from my_logger import start_logging
 from osv_records import collect_fixes, count_evidence, evidence_rank, primary_id
 
-LOCK = threading.Lock()
 # research/osv_run: default folder for all inputs and outputs (the same as run_osv_pipeline.py). Found from
 # this file's location, so it does not depend on the folder the command is run from
 DEFAULT_WORKDIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "osv_run")
 
 
-# --------------------------------------------------------------------------- one commit -> one record
-def record(cwd: str, sha: str, label: int, repo: str, info: FixInfo | None = None) -> DatasetRow | None:
-    """Extract one commit into a dict, or None if it is unusable (merge commit, no code files, ...)."""
-    commit = read_commit(cwd, sha)
-    if len(commit["parents"]) != 1:
-        return None
-    files = read_code_files(cwd, sha, commit["parents"][0])
-    if not files:
-        return None
-    rec: DatasetRow = {
-        "repo": repo,
-        "sha": sha,
-        "label": label,
-        "vuln": None,
-        "message": commit["message"],
-        "files": files,
-        # git prints nothing for a date it can't read
-        "commit_date": commit["commit_date"] or None,
-        "author_date": commit["author_date"] or None,
-    }
-    if info:
-        rec.update({"vuln": primary_id(info["ids"]), "vulns": sorted(info["ids"]),
-                    "published": info["published"] or None, "evidence": sorted(info["evidence"])})
-    return rec
-
-
-# --------------------------------------------------------------------------- one repo
-def work_repo(repo: str, shas: RepoFixes, all_fixes: set[str], neg_per_pos: int, out_path: str, done_path: str,
-              depth: int) -> RepoResult:
-    """Fetch one repo's fix commits (label 1) + random earlier commits (label 0); append to out_path.
-    `shas` are the fixes to fetch (at most --max-pos-per-repo of them); `all_fixes` are all the repo's known
-    fix shas, none of which is ever taken as an ordinary commit."""
-    tmp = create_temp_repo(repo)
-    got: RepoStats = Counter()
-    try:
-        # rows for the fix commits (label 1)
-        recs: list[DatasetRow] = []
-        # rows for the ordinary commits (label 0)
-        negs: list[DatasetRow] = []
-        # full sha of every fix seen so far
-        pos_full: set[str] = set()
-        # True once the deep fetch (with history) is done
-        have_history = False
-        for sha, info in shas.items():
-            try:
-                # only the first fix is fetched with real history; every later "fetch --depth" re-cuts the
-                # shallow boundary and would remove that history, so the ordinary commits are taken right now
-                fetch_commit(tmp, sha, 2 if have_history else depth)
-                full = read_commit(tmp, sha)["sha"]
-            except Exception as e:
-                got["fix_fetch_failed"] += 1
-                if not have_history and is_repo_unavailable(e):
-                    got["repo_unavailable"] += 1          # deleted / private repo: do not try the other fixes
-                    break
-                continue
-            if full in pos_full:
-                continue
-            pos_full.add(full)
-            try:
-                r = record(tmp, full, 1, repo, info)
-            except Exception:
-                r = None
-            if not r:
-                got["fix_unusable"] += 1
-                continue
-            recs.append(r)
-            got["pos"] += 1
-            if not have_history:
-                have_history = True
-                # ordinary commits: random earlier commits from the history before this (first) fix
-                # shas of the commits before the first fix, newest first (before shuffling)
-                hist: list[str] = []
-                try:
-                    hist = list_earlier_commits(tmp, full, max_count=depth)
-                except Exception:
-                    pass
-                random.Random(full).shuffle(hist)
-                want = neg_per_pos * len(shas)
-                for h in hist:
-                    if len(negs) >= want:
-                        break
-                    # a known fix is never an ordinary commit, including one that is not fetched (beyond
-                    # --max-pos-per-repo) or not processed yet (a later fix of this loop)
-                    if h in all_fixes or h in pos_full:
-                        continue
-                    try:
-                        r = record(tmp, h, 0, repo)
-                    except Exception:
-                        r = None
-                    if r:
-                        negs.append(r)
-        negs = negs[:neg_per_pos * got["pos"]]          # keep the ratio if some fixes could not be used
-        got["neg"] = len(negs)
-        with LOCK:
-            with open(out_path, "a", encoding="utf-8") as fh:
-                for r in recs + negs:
-                    fh.write(json.dumps(r) + "\n")
-            with open(done_path, "a", encoding="utf-8") as fh:
-                fh.write(repo + "\n")
-    finally:
-        # what this repo put on disk, measured just before its folder is deleted
-        got["tmp_bytes"] = folder_size(tmp)
-        if not delete_temp_repo(tmp):
-            got["tmp_not_removed"] += 1
-    return repo, got
+def save_repo(repo: str, rows: list[DatasetRow], dataset_path: str, done_path: str) -> None:
+    """Add a finished repo's rows to the dataset, then mark the repo as done."""
+    # written in one call, so that Ctrl-C can't leave only some of the repo's rows in the file
+    lines = "".join(json.dumps(row) + "\n" for row in rows)
+    with open(dataset_path, "a", encoding="utf-8") as dataset:
+        dataset.write(lines)
+    with open(done_path, "a", encoding="utf-8") as done_file:
+        done_file.write(repo + "\n")
 
 
 # --------------------------------------------------------------------------- main
@@ -254,12 +153,15 @@ def main() -> None:
             order: list[tuple[str, FixInfo]] = sorted(
                 fixes[r].items(), key=lambda kv: (evidence_rank(kv[1]), kv[1]["published"] or "9999", kv[0]))
             # the fixes to fetch, plus all the repo's fixes so that none of them becomes an ordinary commit
-            futs[ex.submit(work_repo, r, dict(order[:a.max_pos_per_repo]), set(fixes[r]), a.neg_per_pos, a.out,
-                           done_path, a.depth)] = r
+            futs[ex.submit(collect_commits, r, dict(order[:a.max_pos_per_repo]), set(fixes[r]), a.neg_per_pos,
+                           a.depth)] = r
         for f in as_completed(futs):
             n += 1
+            # removed from futs, so that the rows of finished repos don't stay in memory until the end
+            repo = futs.pop(f)
             try:
-                repo, got = f.result()
+                rows, got = f.result()
+                save_repo(repo, rows, a.out, done_path)
                 total.update(got)
                 if got["tmp_bytes"] > biggest[0]:
                     biggest = (got["tmp_bytes"], repo)
@@ -267,7 +169,7 @@ def main() -> None:
                       + (" (repo unavailable)" if got["repo_unavailable"] else ""), flush=True)
             except Exception as e:
                 total["repo_crashed"] += 1
-                print(f"[{n}/{len(todo)}] {futs[f]} FAILED {str(e)[:100]}", flush=True)
+                print(f"[{n}/{len(todo)}] {repo} FAILED {str(e)[:100]}", flush=True)
     except KeyboardInterrupt:
         print("\ninterrupted - finished repos are saved; run the same command again to continue", flush=True)
         ex.shutdown(wait=False, cancel_futures=True)
