@@ -18,7 +18,7 @@ Sorted by when each issue starts to matter:
 | Before changing `features.py` | 7, 8 | we could train on old or empty features without noticing |
 | Before comparing settings (`C`, `min_df`, ...) | 11, 18, 26 | so we can trust the scores, and know which settings gave them |
 | Before building the dataset again | 12, 20 | both can add fixes to it |
-| Before the website uses the analyzer | 13, 14, 17, 27 | it has to run the model, on the same files as in training, with few false alarms |
+| Before the website uses the analyzer | 13, 14, 17, 27, 44 | it has to run the model, on the same files as in training, with few false alarms |
 
 ## High
 
@@ -154,6 +154,12 @@ Sorted by when each issue starts to matter:
 - **Effect:** 84 fixes (3.3%) and only 1 ordinary commit add a line with a `GHSA-` or `CVE-` id. `A:ghsa` is in 58 commits, all of them fixes, with a weight of +1.44. `A:cve` is in 41 commits, 38 of them fixes, with a weight of +1.42. Each of these words adds only about 0.1 to a commit's sum, so the effect on the scores is probably small, and we haven't measured it. A silent fix won't have these words.
 - **Possible fix:** remove advisory ids and the words `cve` and `ghsa` from the text, and compare the scores.
 
+### 46. The log doesn't show what the skip line costs
+- **Where:** [train_model.py:211](code/train_model.py#L211), the threshold table in `main`
+- **Problem:** the model is a first filter: commits below the `skip` threshold are skipped, and the rest are forwarded to a stronger model. The log prints the threshold itself, but not how many commits are forwarded or how many fixes are lost.
+- **Effect:** we can't see whether `SKIP_LINE_RECALL = 0.86` is a good choice, or compare two models by what matters here: how many ordinary commits they forward at the same recall. Calculated by hand from the 0.300 row of the current log: of 1,000 real commits with 20 fixes, about 429 are forwarded (17 fixes and 412 ordinary) and about 3 fixes are lost. What 90% or 95% recall would cost is unknown. It doesn't change the data or the features; it is High because we need it to choose the skip line.
+- **Possible fix:** keep the current table, which shows how strong the model is, and add a second one below it. One row for each recall target (80%, 86%, 90%, 95%), per 1,000 real commits at `--prior`, with the columns: recall, threshold, forwarded, fixes forwarded, ordinary forwarded, fixes lost. Mark the row of the skip line.
+
 ## Low
 
 ### 7. An old feature cache is reused without a warning
@@ -228,11 +234,11 @@ Sorted by when each issue starts to matter:
 - **Effect:** probably small today, because only the blend, the token families and the thresholds were chosen this way.
 - **Possible fix:** keep some repos aside until the final check. `--offset` in `build_dataset_osv.py` was made for this.
 
-### 27. The analyzer's default threshold gives many false alarms
+### 27. The analyzer doesn't use the skip line
 - **Where:** [commit_analyzer.py:289](code/commit_analyzer.py#L289), `_apply_model`
-- **Problem:** by default it uses the `binary` threshold (0.455), which fits our dataset, where a third of the commits are fixes. In real repos, fixes are much rarer. The stricter thresholds saved with the model, `flag` and `review`, are never used.
-- **Effect:** none today, because there is no `model.joblib` (issue 14). With the current model, `binary` flags 19% of the ordinary commits. If 2% of the commits are fixes, only about 7 of every 100 alerts would be real.
-- **Possible fix:** use `flag` by default (about 2% false alarms).
+- **Problem:** the model is a first filter: commits below the `skip` threshold should be skipped, and the rest forwarded to a stronger model. The analyzer still gives a final yes/no answer, `SECURITY_UPDATE` or `NOT_SECURITY`, with the `binary` threshold (0.455). That one has the best F1 on our dataset, where a third of the commits are fixes. In real repos, fixes are much rarer.
+- **Effect:** none today, because there is no `model.joblib` (issue 14). With the current model, `binary` is wrong for both uses. As a filter, it loses 29% of the fixes, against 14% at the skip line (86% recall). As a final answer, it flags 19% of the ordinary commits, so if 2% of the commits are fixes, only about 7 of every 100 alerts would be real.
+- **Possible fix:** return skip or forward, using `thresholds["skip"]`, and then remove `binary` from `train_model.py` and `model_types.py`. The model has to be trained again first, because the saved one has no `skip` threshold.
 
 ### 28. An interrupted download looks complete
 - **Where:** [download_osv.py:115](code/download_osv.py#L115), `main`
@@ -288,3 +294,21 @@ Sorted by when each issue starts to matter:
 - **Problem:** `--max-repos` and `--offset` take repos from a shuffled list. The seed is fixed, but one new repo in OSV gives a completely different order, so the same command picks other repos after a new download.
 - **Effect:** none on a full run, which uses all the repos. Two trials with `--max-repos 10` on 2026-12-30, from two downloads, shared only `onionshare/onionshare`. It matters for a hold-out set (issue 26): with `--offset 900` on the download of 2026-12-30, 208 of the 265 repos are among the first 900 of the download of 2026-11-17, so a model trained on those has already seen them.
 - **Possible fix:** order the repos by a hash of their name, so a new repo doesn't move the others, or save the list of hold-out repos in a file.
+
+### 44. The analyzer skips files with non-English names
+- **Where:** [commit_analyzer.py:184](code/commit_analyzer.py#L184), `_changed_files`
+- **Problem:** git prints a name such as `café.py` in quotes, as `"caf\303\251.py"`. That doesn't end with `.py`, so the file is skipped as if it weren't code. The dataset builder turns this off (`core.quotepath=false` in `record`), but the analyzer doesn't.
+- **Effect:** none on training. In a test commit that changed `café.py` and `plain.py`, the builder read both files and the analyzer only `plain.py`, with `files_skipped` = 1. Names like this are probably rare, and we haven't counted them.
+- **Possible fix:** pass `-c core.quotepath=false` in the analyzer too, or use one function for both (issue 17).
+
+### 45. Five `# type: ignore` hide wrong type stubs
+- **Where:** [train_model.py:88](code/train_model.py#L88) and [train_model.py:91](code/train_model.py#L91), `fit_models`; [train_model.py:101](code/train_model.py#L101) to [train_model.py:103](code/train_model.py#L103), `predict`
+- **Problem:** scikit-learn and scipy ship no type information (no `py.typed`). The checker uses the hand-written stubs bundled with Pylance (`stubs/sklearn`), and they are wrong in three places. `DictVectorizer.transform` is typed as not accepting a list of dicts, but it does. `predict_proba` and `fit` accept only the old `spmatrix`, but `hstack(...).tocsr()` returns `csr_array`. `DictVectorizer.transform` is typed as returning `ndarray | spmatrix`, so `.toarray()` looks like it doesn't exist. The five `# type: ignore` comments silence these errors, and they would also hide a real type mistake on the same lines.
+- **Effect:** none on the results. The ignores are only comments.
+- **Possible fix:** convert at the boundary with `csr_matrix(...)` and pass `iter(struct)` to `transform`, so that no ignore is needed. Or add a local stub file that corrects the three signatures.
+
+### 47. The strongest words are ranked by weight only
+- **Where:** [train_model.py:226](code/train_model.py#L226), the two word lists in `main`, and [print_weights.py](code/print_weights.py)
+- **Problem:** a column adds `weight * value` to a commit's score, but the lists sort by the weight alone. Rare words have a higher `idf`, so a higher value, and `struct` columns are on a different scale from words. So a large weight can have a small effect, and the other way around.
+- **Effect:** none on the results, but the order of the lists can mislead. In the `yaml.load` example of `feature_types.py`, `rule_total` has a weight of +3.44 and adds 1.28, while `rule:unsafe-yaml-load` has a weight of +1.65 and adds 1.65. `A:~redirect` (+3.07) and `A:~get` (-2.88) have weights of almost the same size, but with the same number of repeats in the same commit, `A:~redirect` pushes about 2.3 times harder. The lists are still good for the direction of a word, and for spotting strange words such as `P:fickle.py`.
+- **Possible fix:** for each column, print the average `weight * value` in the commits that contain it, and the number of those commits. That also allows comparing words with `struct`, which the lists in the log leave out.

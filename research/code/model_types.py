@@ -25,3 +25,11 @@ class FittedModels(TypedDict):
     lr: LogisticRegression
     # the structure model: gradient boosting on the unscaled struct numbers
     gb: HistGradientBoostingClassifier
+
+
+class Thresholds(TypedDict):
+    """The scores that decide what happens to a commit. Saved in the model file together with the models."""
+    # a commit that scores below this is skipped; all the others are forwarded to the stronger model
+    skip: float
+    # the best F1 on our dataset. Only commit_analyzer.py uses it, until it uses skip instead
+    binary: float

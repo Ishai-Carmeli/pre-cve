@@ -20,6 +20,7 @@ import pickle
 import sys
 import warnings
 
+import joblib
 import numpy as np
 from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.feature_extraction import DictVectorizer
@@ -32,13 +33,16 @@ from scipy.sparse import hstack
 
 from feature_types import FeatureCache, StructFeatures
 from features import LEGACY_FAMILIES, commit_features, filter_text
-from model_types import FittedModels
+from model_types import FittedModels, Thresholds
 from my_logger import start_logging
 
 warnings.filterwarnings("ignore")
 
 
 W_LR = 0.85      # weight of the text model in the final blend (chosen by cross-validation)
+# share of the fixes that must be forwarded to the stronger model. A higher value loses fewer fixes, but forwards
+# more ordinary commits
+SKIP_LINE_RECALL = 0.86
 # research/osv_run: default folder for all inputs and outputs (the same as run_osv_pipeline.py). Found from
 # this file's location, so it does not depend on the folder the command is run from
 DEFAULT_WORKDIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "osv_run")
@@ -92,24 +96,47 @@ def fit_models(text_tr: list[str], st_tr: list[StructFeatures], y_tr: np.ndarray
     return {"tf": tf, "dv": dv, "sc": sc, "lr": lr, "gb": gb}
 
 
-def predict(m, text, struct):
+def predict(
+    m: FittedModels,
+    text: list[str],
+    struct: list[StructFeatures]
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     Xt = m["tf"].transform(text)
-    Xs_raw = m["dv"].transform(struct)
-    p_lr = m["lr"].predict_proba(hstack([Xt, m["sc"].transform(Xs_raw)]).tocsr())[:, 1]
-    p_gb = m["gb"].predict_proba(Xs_raw.toarray())[:, 1]
+    Xs_raw = m["dv"].transform(struct) # type: ignore
+    p_lr = m["lr"].predict_proba(hstack([Xt, m["sc"].transform(Xs_raw)]).tocsr())[:, 1] # type: ignore
+    p_gb = m["gb"].predict_proba(Xs_raw.toarray())[:, 1] # type: ignore
     return p_lr, p_gb, W_LR * p_lr + (1 - W_LR) * p_gb
 
 
-def report(name, y, s, prior):
-    auc, ap = roc_auc_score(y, s), average_precision_score(y, s)
-    fpr, tpr, thr = roc_curve(y, s)
-    row = [f"{name:<22} AUC={auc:.3f}  PR-AUC={ap:.3f}"]
-    for target in (0.01, 0.05, 0.10):
-        i = np.searchsorted(fpr, target, side="right") - 1
-        t, f = tpr[i], max(fpr[i], 1e-9)
-        prec = t * prior / (t * prior + f * (1 - prior))
-        row.append(f"@FPR{int(target*100)}%: recall={t:.0%} prec@{prior:.1%}prior={prec:.0%}")
-    print("  ".join(row))
+def report(
+    model_name: str,
+    true_labels: np.ndarray,
+    scores: np.ndarray,
+    security_prior: float
+) -> None:
+    roc_auc = roc_auc_score(true_labels, scores)
+    pr_auc = average_precision_score(true_labels, scores)
+    false_positive_rates, true_positive_rates, _ = roc_curve(true_labels, scores)
+    line_parts = [f"{model_name:<22} AUC={roc_auc:.3f}  PR-AUC={pr_auc:.3f}"]
+    for target_false_positive_rate in (0.01, 0.05, 0.10):
+        # last point of the curve that stays within the allowed false-alarm rate
+        point_index = np.searchsorted(false_positive_rates, target_false_positive_rate, side="right") - 1
+        recall = true_positive_rates[point_index]
+        # the floor avoids dividing by zero in the precision formula when there are no false alarms
+        false_alarm_rate = max(false_positive_rates[point_index], 1e-9)
+        precision = recall * security_prior / (recall * security_prior + false_alarm_rate * (1 - security_prior))
+        line_parts.append(
+            f"@FPR{int(target_false_positive_rate * 100)}%: recall={recall:.0%} "
+            f"prec@{security_prior:.1%}prior={precision:.0%}"
+        )
+    print("  ".join(line_parts))
+
+
+def choose_skip_threshold(true_labels: np.ndarray, scores: np.ndarray, target_recall: float) -> float:
+    """The highest threshold that still catches at least target_recall of the fixes."""
+    _, true_positive_rates, curve_thresholds = roc_curve(true_labels, scores, drop_intermediate=False)
+    point_index = np.searchsorted(true_positive_rates, target_recall, side="left")
+    return float(curve_thresholds[point_index])
 
 
 def main():
@@ -170,15 +197,15 @@ def main():
     report("structure model (GB)", y, oof["gb"], a.prior)
     report("ensemble", y, oof["ens"], a.prior)
 
-    fpr, tpr, thr = roc_curve(y, oof["ens"])
-    def thr_at(f):
-        return float(thr[max(0, np.searchsorted(fpr, f, side="right") - 1)])
     ts = np.linspace(0.2, 0.95, 151)
     def f1_at(t):
         pred = oof["ens"] >= t
         tp = (pred & (y == 1)).sum(); fp = (pred & (y == 0)).sum(); fn = ((~pred) & (y == 1)).sum()
         return 2 * tp / max(1, 2 * tp + fp + fn)
-    thresholds = {"flag": thr_at(0.02), "review": thr_at(0.10), "binary": float(max(ts, key=f1_at))}
+    thresholds: Thresholds = {
+        "skip": choose_skip_threshold(y, oof["ens"], SKIP_LINE_RECALL),
+        "binary": float(max(ts, key=f1_at)),
+    }
     print("\nthresholds (from out-of-fold):", thresholds)
     print(f"\nthreshold   recall   false-alarm-rate   precision(on this mix)   precision if {a.prior:.1%} are security")
     for t in (0.30, 0.40, thresholds["binary"], 0.55, 0.65, 0.80):
@@ -189,7 +216,6 @@ def main():
               f"                {rec * a.prior / (rec * a.prior + fpr_ * (1 - a.prior)):>8.0%}")
 
     m = fit_models(features["text"], features["struct"], y)
-    import joblib
     joblib.dump({"models": m, "thresholds": thresholds, "n_train": int(len(y)), "prior": a.prior,
                  "families": fams}, a.out)
     print("saved", a.out)
