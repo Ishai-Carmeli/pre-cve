@@ -1,3 +1,7 @@
+<p align="center">
+  <img src=".github/logo.png" alt="PreCVE" width="420">
+</p>
+
 # PreCVE
 
 [![tests](https://github.com/Ishai-Carmeli/pre-cve/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Ishai-Carmeli/pre-cve/actions/workflows/tests.yml)
