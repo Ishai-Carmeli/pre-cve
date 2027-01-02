@@ -36,7 +36,7 @@ from model_types import FittedModels, ModelScores, SavedModel, Thresholds
 
 # share of the fixes that must be forwarded to the stronger model. A higher value loses fewer fixes, but forwards
 # more ordinary commits
-SKIP_LINE_RECALL = 0.86
+SKIP_LINE_RECALL = 0.90
 
 
 @dataclass(frozen=True)
@@ -227,7 +227,7 @@ def print_skip_line_table(true_labels: np.ndarray, scores: np.ndarray, security_
     real_ordinary = 1000 - real_fixes
     print(f"\nskip line, per 1,000 real commits if {security_prior:.1%} are security:")
     print("recall   threshold   forwarded   fixes forwarded   ordinary forwarded   fixes lost")
-    for target_recall in sorted({0.80, SKIP_LINE_RECALL, 0.90, 0.95}):
+    for target_recall in sorted({0.80, 0.86, 0.90, 0.95, SKIP_LINE_RECALL}):
         threshold = choose_skip_threshold(true_labels, scores, target_recall)
         forwarded = scores >= threshold
         recall = forwarded[true_labels == 1].mean()
