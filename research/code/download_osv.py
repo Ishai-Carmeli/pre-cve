@@ -32,20 +32,20 @@ URL = "https://osv-vulnerabilities.storage.googleapis.com/{eco}/all.zip"
 class DownloadSettings:
     """The options of the download command. cli.py creates it directly from the command line, so every field has the
     name of an option there. The properties give the full paths."""
-    # name of the OSV database, e.g. "PyPI"
-    ecosystem: str
     # folder for everything that has no path of its own
     workdir: str
+    # name of the OSV database, e.g. "PyPI"
+    ecosystem: str = "PyPI"
     # parent folder of the records, None = in the work folder
-    out_dir: str | None
+    out_dir: str | None = None
     # where to download from, None = the public OSV address
-    url: str | None
+    url: str | None = None
     # a zip that is already on this computer, None = download it
-    local_zip: str | None
+    local_zip: str | None = None
     # download and extract again even if there are records
-    force: bool
+    force: bool = False
     # don't delete the downloaded zip after extracting it
-    keep_zip: bool
+    keep_zip: bool = False
 
     @property
     def osv_dir(self) -> str:

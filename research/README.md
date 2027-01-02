@@ -4,7 +4,7 @@ How to set up the environment, build the dataset from the [OSV](https://osv.dev)
 
 | File / folder | What it does |
 |---|---|
-| `code/run_osv_pipeline.py` | **Entry point.** Runs the three steps below in order |
+| `code/cli.py` | **Entry point.** The commands and their options: `run` does the three steps below in order. `download` gets the OSV records, `build` builds the dataset, `train` trains the model, `weights` prints its highest weights, and `check` decides about one commit on GitHub |
 | `code/download_osv.py` | Step 1: downloads OSV's `PyPI/all.zip` and extracts it to JSON files (one record per file) |
 | `code/build_dataset_osv.py` | Step 2: reads the OSV records, fetches the code from GitHub and builds `dataset_osv.jsonl` |
 | `code/osv_records.py` | Reads the OSV records and finds the fix commits of each repo. No git and no network |
@@ -16,11 +16,10 @@ How to set up the environment, build the dataset from the [OSV](https://osv.dev)
 | `code/file_rules.py` | Which files of a commit the model sees: the filters by name and the size limits |
 | `code/model_service.py` | Saves and loads the trained model, and scores commits with it. Training and `commit_filter.py` both use it |
 | `code/commit_filter.py` | Uses the trained model: decides if a commit should be skipped or forwarded to a stronger model |
-| `code/cli.py` | The commands and their options: `download` gets the OSV records, `build` builds the dataset, `train` trains the model, `weights` prints its highest weights, and `check` decides about one commit on GitHub |
 | `code/command_handlers.py` | One function for each command in `cli.py`: calls the other files and prints the result |
 | `osv_run/` | All data and outputs, kept apart from the code (not in git) |
 
-`run_osv_pipeline.py` only runs the `download`, `build` and `train` commands of `cli.py` with the right paths and flags. Each of them can also be run on its own (see "Running step by step"); both ways produce the same files in `osv_run/`.
+`python cli.py run` does the same as the `download`, `build` and `train` commands one after the other. Each of them can also be run on its own (see "Running step by step"); both ways produce the same files in `osv_run/`.
 
 ## Setup (once)
 The code runs in a Docker container that already has Python 3.13, git and all the packages, so there is no virtual environment to create. You need:
@@ -37,13 +36,13 @@ Keep the scripts together in `research/code/`: `commit_collector.py` and `commit
 In the container's shell, from `research/code/`:
 ```
 # a small trial first (minutes), in its own folder
-python run_osv_pipeline.py --max-repos 50 --workdir ../trial_run
+python cli.py run --max-repos 50 --workdir ../trial_run
 
 # everything (hours; can be stopped and resumed)
-python run_osv_pipeline.py
+python cli.py run
 
 # stop after the dataset, no training
-python run_osv_pipeline.py --no-train
+python cli.py run --no-train
 ```
 Recommended order: a small trial first, then `--no-train` to inspect the dataset, and only then the full run with training.
 
@@ -61,7 +60,7 @@ Without `--no-train`, training starts after the dataset is built and the run end
 - `model_osv.joblib` **the new model**
 - `train_osv.log` everything step 3 printed: the results and thresholds (overwritten on every run)
 
-### All flags of `run_osv_pipeline.py`
+### All flags of `python cli.py run`
 | Flag | Default | Meaning |
 |---|---|---|
 | `--workdir` | `research/osv_run` | folder for all outputs |
@@ -81,7 +80,7 @@ You can stop (Ctrl-C) and run the same command again:
 - Step 3 checks whether the dataset is newer than the feature cache. If so, it deletes `features_osv.pkl` and prints `dataset changed since the last run -> features will be recomputed`.
 
 ## Running step by step (for full control)
-These commands do the same as `run_osv_pipeline.py` and use the same `research/osv_run/` folder by default. Run them in the container's shell, from `research/code/`; `../osv_run` is `research/osv_run`:
+These commands do the same as `python cli.py run` and use the same `research/osv_run/` folder by default. Run them in the container's shell, from `research/code/`; `../osv_run` is `research/osv_run`:
 ```
 # Step 1: download. Creates ../osv_run/osv_data/PyPI/ with the records (another folder: --workdir)
 python cli.py download
@@ -101,15 +100,15 @@ python cli.py weights
 ```
 Step 1 must run first: step 2 reads the records it downloads.
 
-`--log` (steps 2 and 3) and `--dump-fixes` (step 2) are off unless you give them; the pipeline always passes them. Without a path they write `dataset_osv.log`, `train_osv.log` and `fixes_osv.json` in the work folder; `--log my.log` / `--dump-fixes my.json` choose another file (a relative path is relative to the folder you run from, not the work folder).
+`--log` (steps 2 and 3) and `--dump-fixes` (step 2) are off unless you give them; `run` always writes these files. Without a path they write `dataset_osv.log`, `train_osv.log` and `fixes_osv.json` in the work folder; `--log my.log` / `--dump-fixes my.json` choose another file (a relative path is relative to the folder you run from, not the work folder).
 
-The other flags (`--threads`, `--depth`, `--max-pos-per-repo`, `--max-repos`, `--strict`) are added to step 2 exactly as in the pipeline.
+The other flags (`--threads`, `--depth`, `--max-pos-per-repo`, `--max-repos`, `--strict`) are added to step 2 exactly as in `run`.
 
 **Important:** `train_model.py` loads an existing cache without checking whether it is up to date. Before training, delete `../osv_run/features_osv.pkl` or give `--cache` a new name in these cases:
-- You rebuilt the dataset. `run_osv_pipeline.py` does this for you.
-- You changed `features.py` or `security_rules.py`. `run_osv_pipeline.py` does **not** notice this.
+- You rebuilt the dataset. `python cli.py run` does this for you.
+- You changed `features.py` or `security_rules.py`. `python cli.py run` does **not** notice this.
 
-Flags available only when running `python cli.py build` directly (the pipeline does not pass them): `--workdir`, `--neg-per-pos` (default 2), `--offset N` (skip the first N repos, e.g. for a separate hold-out set), `--dry-run`, `--skip` (repos to leave out, by default the very large `tensorflow/tensorflow` and `pytorch/pytorch`), `--seed`, `--any-ecosystem`.
+Flags that only `python cli.py build` has (`run` uses their defaults): `--workdir`, `--neg-per-pos` (default 2), `--offset N` (skip the first N repos, e.g. for a separate hold-out set), `--dry-run`, `--skip` (repos to leave out, by default the very large `tensorflow/tensorflow` and `pytorch/pytorch`), `--seed`, `--any-ecosystem`.
 
 ## Running the tests
 The tests are for `features.py` and `train_model.py`, where a mistake doesn't stop the training but gives a worse model or wrong results in the log. In the container's shell, from `research/code/`:
@@ -137,7 +136,7 @@ forward   score 0.551   above the skip line
 
 ## If the download fails
 Open `https://osv-vulnerabilities.storage.googleapis.com/PyPI/all.zip` in a browser and save the file in `research/code/` (the container sees only the repository folder, not your Downloads folder). Then run, from `research/code/` in the container's shell:
-`python run_osv_pipeline.py --zip all.zip`
+`python cli.py run --zip all.zip`
 
 ## Cleaning up after old runs (Windows)
 Before commit `c2abc37` (2026-12-01), every repo's temporary git folder stayed in `%TEMP%` (about 22 MB per repo per run, ~98 GB after a few full runs). If you ran `build_dataset_osv.py` before that commit, delete them once, while no build is running:

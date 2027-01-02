@@ -30,7 +30,7 @@ from sklearn.preprocessing import MaxAbsScaler
 from scipy.sparse import hstack
 
 from feature_types import FeatureCache, StructFeatures
-from features import commit_features, filter_text
+from features import LEGACY_FAMILIES, commit_features, filter_text
 from model_service import predict, save_model
 from model_types import FittedModels, ModelScores, SavedModel, Thresholds
 
@@ -46,17 +46,17 @@ class TrainSettings:
     # folder for everything that has no path of its own
     workdir: str
     # the dataset file, None = in the work folder
-    data: str | None
+    data: str | None = None
     # file with the features of the dataset, None = in the work folder. Calculated only if it doesn't exist
-    cache: str | None
+    cache: str | None = None
     # file for the trained model, None = in the work folder
-    out: str | None
+    out: str | None = None
     # file for a copy of the printed output: None = don't write it, "" = in the work folder
-    log: str | None
+    log: str | None = None
     # the assumed share of security fixes among real commits
-    prior: float
+    prior: float = 0.02
     # which groups of words the model learns from, e.g. ("base", "path")
-    families: tuple[str, ...]
+    families: tuple[str, ...] = LEGACY_FAMILIES
 
     @property
     def dataset_path(self) -> str:

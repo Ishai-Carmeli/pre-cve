@@ -31,7 +31,7 @@ osv_records.py does 1 and 2, and commit_collector.py does 3 for one repo. This f
 and is the only one that writes the dataset. The command is in cli.py:
 
     python cli.py build                         # full run
-    python cli.py build --log --dump-fixes      # + log file and fix list (as run_osv_pipeline.py)
+    python cli.py build --log --dump-fixes      # + log file and fix list (as the run command)
     python cli.py build --dry-run               # statistics only, no git
     python cli.py build --workdir ../trial_run  # everything in another folder
 """
@@ -57,33 +57,33 @@ class BuildSettings:
     # folder for everything that has no path of its own
     workdir: str
     # folder with the OSV records, None = in the work folder
-    osv_dir: str | None
+    osv_dir: str | None = None
     # the dataset file, None = in the work folder
-    out: str | None
+    out: str | None = None
     # file for the list of every fix commit found: None = don't write it, "" = in the work folder
-    dump_fixes: str | None
+    dump_fixes: str | None = None
     # file for a copy of the printed output: None = don't write it, "" = next to the dataset
-    log: str | None
+    log: str | None = None
     # only print the statistics of the OSV records: no git, no dataset
-    dry_run: bool
+    dry_run: bool = False
     # only trust GIT ranges and FIX links
-    strict: bool
+    strict: bool = False
     # also take records that aren't about a PyPI package
-    any_ecosystem: bool
+    any_ecosystem: bool = False
     # repos that are too large to download
-    skipped_repos: set[str]
+    skipped_repos: frozenset[str] = frozenset({"tensorflow/tensorflow", "pytorch/pytorch"})
     # order of the repos
-    seed: int
+    seed: int = 1
     # leave out the first repos in that order
-    offset: int
+    offset: int = 0
     # how many repos to build, 0 = all
-    max_repos: int
-    max_fixes_per_repo: int
-    ordinary_per_fix: int
+    max_repos: int = 0
+    max_fixes_per_repo: int = 12
+    ordinary_per_fix: int = 2
     # how many commits before the first fix to download
-    history_depth: int
+    history_depth: int = 120
     # how many repos to download at the same time
-    threads: int
+    threads: int = 8
 
     @property
     def records_dir(self) -> str:

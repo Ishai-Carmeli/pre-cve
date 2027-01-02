@@ -19,7 +19,7 @@ docker compose build
 docker compose run --rm research python --version
 docker compose run --rm research python -c "import sklearn; print(sklearn.__version__)"
 docker compose run --rm research git status --short
-docker compose run --rm research python run_osv_pipeline.py --help
+docker compose run --rm research python cli.py --help
 ```
 
 Expected: Python 3.13, scikit-learn 1.9.1, the same `git status` as on Windows, and the help text.
@@ -40,13 +40,13 @@ installed.
 Run one command without opening a shell:
 
 ```powershell
-docker compose run --rm research python run_osv_pipeline.py --help
+docker compose run --rm research python cli.py --help
 ```
 
 A small trial run of the pipeline (it downloads data and takes a while):
 
 ```powershell
-docker compose run --rm research python run_osv_pipeline.py --max-repos 10 --workdir ../trial_run
+docker compose run --rm research python cli.py run --max-repos 10 --workdir ../trial_run
 ```
 
 The trial writes to `research/trial_run/`, so it doesn't replace the model and logs in `research/osv_run/`, the default

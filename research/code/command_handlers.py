@@ -14,7 +14,7 @@ from commit_filter import check_github_commit
 from download_osv import DownloadSettings, download_records
 from git_service import parse_commit_link
 from model_service import load_model
-from my_logger import start_logging
+from my_logger import start_logging, stop_logging
 from print_weights import print_weights
 from train_model import TrainSettings, train_model
 
@@ -56,6 +56,69 @@ def handle_train(settings: TrainSettings) -> None:
         train_model(settings)
     except FileNotFoundError as error:
         sys.exit(str(error))
+
+
+@dataclass(frozen=True)
+class RunSettings:
+    """The options of the run command. Everything else gets the default of the command that does the step."""
+    # folder for all the files
+    workdir: str
+    # how many repos to build, 0 = all
+    max_repos: int
+    max_fixes_per_repo: int
+    # how many commits before the first fix to download
+    history_depth: int
+    # how many repos to download at the same time
+    threads: int
+    # only trust GIT ranges and FIX links
+    strict: bool
+    # download the OSV records again
+    refresh: bool
+    # a zip of the OSV records that is already on this computer, None = download it
+    local_zip: str | None
+    # stop after the dataset
+    no_train: bool
+
+
+def handle_run(settings: RunSettings) -> None:
+    """Download, build and train, one after the other. A step that fails ends the program."""
+    # the full path, so that the logs show where the files are
+    workdir = os.path.abspath(settings.workdir)
+
+    print("\n=== step 1: download ===", flush=True)
+    handle_download(DownloadSettings(workdir, local_zip=settings.local_zip, force=settings.refresh))
+
+    print("\n=== step 2: build ===", flush=True)
+    build_settings = BuildSettings(
+        workdir,
+        # "" = write them, with the default names
+        dump_fixes="",
+        log="",
+        strict=settings.strict,
+        max_repos=settings.max_repos,
+        max_fixes_per_repo=settings.max_fixes_per_repo,
+        history_depth=settings.history_depth,
+        threads=settings.threads,
+    )
+    handle_build(build_settings)
+    stop_logging()
+    dataset_path = build_settings.dataset_path
+    if settings.no_train:
+        print(f"\ndataset ready: {dataset_path}")
+        return
+    if not os.path.exists(dataset_path):
+        sys.exit("no dataset was produced - nothing to train on")
+
+    print("\n=== step 3: train ===", flush=True)
+    train_settings = TrainSettings(workdir, log="")
+    # training uses an existing feature cache without checking it, so delete it if the dataset is newer
+    cache_path = train_settings.cache_path
+    if os.path.exists(cache_path) and os.path.getmtime(cache_path) < os.path.getmtime(dataset_path):
+        os.remove(cache_path)
+        print("dataset changed since the last run -> features will be recomputed")
+    handle_train(train_settings)
+    stop_logging()
+    print(f"\nall done.\n  dataset: {dataset_path}\n  model  : {train_settings.model_path}")
 
 
 @dataclass(frozen=True)
