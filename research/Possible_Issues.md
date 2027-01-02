@@ -14,7 +14,7 @@ Sorted by when each issue starts to matter:
 
 | When | Issues | Why |
 |---|---|---|
-| Now | 16 | one test for `commit_features` protects every later change |
+| After splitting `main` in `train_model.py` | 16 | `features.py` has tests, the training does not |
 | Before changing `features.py` | 7, 8 | we could train on old or empty features without noticing |
 | Before comparing settings (`C`, `min_df`, ...) | 11, 18, 26 | so we can trust the scores, and know which settings gave them |
 | Before building the dataset again | 12, 20, 53 | all three can add fixes to it |
@@ -210,11 +210,11 @@ Sorted by when each issue starts to matter:
 - **Effect:** none on the results, but comparing this row (AUC 0.833) with `structure model (GB)` (0.770) doesn't answer the "only struct vs only text" question in `Notes.MD`.
 - **Possible fix:** rename the row, and train on the words alone when we want that comparison.
 
-### 16. No tests
-- **Where:** `research/code/`, mainly [features.py](code/features.py)
-- **Problem:** nothing checks that the code still works after a change. A mistake in `commit_features` doesn't stop the training, and even a crash is hidden (issue 8).
+### 16. No tests (features.py is tested since 2027-01-02)
+- **Where:** `research/code/`, mainly [train_model.py](code/train_model.py)
+- **Problem:** only `features.py` has tests ([test_features.py](code/tests/test_features.py)). They cover the `base` and `path` words, `struct` and 2 of the 42 security rules. Nothing checks the training, the other rules, or the `calls`, `ast` and `ctx` words.
 - **Effect:** none until someone edits the code. Then the only sign of a mistake may be slightly different scores.
-- **Possible fix:** start with one test for `commit_features`, using the `yaml.load` example in [commit_features.md](code/commit_features.md), which already lists every expected token. Compare the tokens without their order: `K:` and `S:` tokens can come out in a different order on every run.
+- **Possible fix:** test `train_model.py` once `main` is split into functions: the skip line catches enough fixes, and a repo is never in both the training and the test part. If the `calls` or `ast` words are ever used, compare them without their order: `K:` and `S:` tokens can come out in a different order on every run.
 
 ### 17. The code that reads a commit exists twice (fixed 2027-01-01)
 - **Where:** `build_dataset_osv.py`, `record`, and `commit_filter.py`, `read_code_files`
