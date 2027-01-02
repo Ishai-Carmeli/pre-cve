@@ -15,7 +15,7 @@ prefix, so a model can be trained on any subset (see FAMILIES / filter_text):
                    or removed (-) in the syntax tree. e.g. S:+If>Raise = a new guard clause.
   ctx   F:/C:/X:   where the change happens: names of the enclosing function / class, and the
                    unchanged lines right around the change.
-  path  P:         words of the file path (can leak project names - off by default).
+  path  P:         words of the file path (used by default, but can leak project names).
 
 struct: numeric features (diff size, statement kinds in added/removed lines, weights of the
 hand-written rules in security_rules that fired, ...).

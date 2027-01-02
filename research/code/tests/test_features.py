@@ -1,6 +1,6 @@
 """
 Tests for features.py: a small code change goes in, and the words and numbers that the model gets must come out.
-The expected values are explained in commit_features.md. Run from research/code/:
+The expected values are explained in docs/commit_features.md. Run from research/code/:
 
     pytest
 """

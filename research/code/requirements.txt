@@ -1,4 +1,4 @@
-scikit-learn==1.9.1   # must match the version model.joblib was trained with
+scikit-learn==1.9.1   # must match the version model_osv.joblib was trained with
 scipy
 joblib
 numpy

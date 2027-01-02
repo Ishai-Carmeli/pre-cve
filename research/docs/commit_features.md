@@ -1,6 +1,6 @@
 # `commit_features`: what it gets and what it returns
 
-The model can't read code, so this function ([features.py](features.py)) describes a commit in two ways that the model can use:
+The model can't read code, so this function ([features.py](../code/features.py)) describes a commit in two ways that the model can use:
 
 | Output | Answers | Type |
 |---|---|---|
@@ -117,7 +117,7 @@ These 10 numbers are always present.
 
 This gives `n_files` = 3, `n_py` = 2, `lines_added` = 18, `lines_removed` = 7, `net_lines` = 11, `n_regions` = 4, `sensitive_files` = 1 and `sensitive_frac` = 1/3 (before the `ln`), `small_change` = 1 and `tiny_change` = 0.
 
-In the training data, a commit has at most 15 files, because `build_dataset_osv.py` keeps only code files, without tests and docs, and no more than 15 of them.
+In the training data, a commit has at most 15 files, because the rules in `file_rules.py` keep only code files, without tests and docs, and no more than 15 of them.
 
 ### Kinds of changed lines
 
@@ -230,13 +230,13 @@ They are stored like `net_lines`: `ln(1 + |n|)`, with the sign put back. Removin
 - **Swaps are invisible here.** Replacing `yaml.load` with `yaml.safe_load` is one call before and one after, so `d_calls` is 0. `ast_same` is 0 too, which only says that the code really changed, not how. The swap isn't lost, because two other parts of the output catch it:
   - `text` always has it: `R:yaml.load` and `A:yaml.safe_load`. Only logistic regression (85% of the final score) sees `text`.
   - A security rule has it, if there is a rule for that swap. The tree model (15% of the score) sees only `struct`, so it misses swaps that no rule knows, such as `render(x)` to `render_safe(x)`.
-- **"Couldn't read it" looks like "no change".** Only Python files that can be parsed are counted. In our dataset, 780 commits have no Python file, and 399 have at least one that can't be parsed.
+- **"Couldn't read it" looks like "no change".** Only Python files that can be parsed are counted. In our dataset, 775 commits have no Python file, and 399 have at least one that can't be parsed.
 - **Not every guard is a security check.** `if x: return y` is often ordinary logic, but it counts as a guard.
 - **The style of an import changes the count.** `import html` counts as 1, but `from html import escape` counts as 2 (`html` and `html.escape`).
 
 ### Security rules
 
-The groups above count general things, such as lines, `if`s and calls. This group checks whether the commit looks like a **known security fix**. It uses 42 rules, written by hand in [security_rules.py](security_rules.py), and each rule that matches gives points.
+The groups above count general things, such as lines, `if`s and calls. This group checks whether the commit looks like a **known security fix**. It uses 42 rules, written by hand in [security_rules.py](../code/security_rules.py), and each rule that matches gives points.
 
 The complete output of this group for the example at the top:
 

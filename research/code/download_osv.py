@@ -9,7 +9,7 @@ and unpack it into plain JSON files, one file per vulnerability. The command is 
 
 Source: https://osv-vulnerabilities.storage.googleapis.com/PyPI/all.zip  (public, no key, no payment).
 The OSV database already merges the PyPA advisory database, the GitHub advisory database and others,
-so one download replaces both sources used by build_dataset.py.
+so one download is enough.
 
 Only the Python standard library is needed.
 """

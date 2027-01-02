@@ -1,5 +1,5 @@
 """
-dataset_types.py - names for the data shapes used by build_dataset_osv.py and dataset_statistics.py.
+dataset_types.py - names for the data shapes used to read the OSV records, build the dataset and read commits.
 
 Type hints only: Python ignores them when the scripts run. VS Code uses them to show what a variable
 holds when you hover over it.
@@ -115,7 +115,7 @@ RepoStats = Counter[str]
 """What happened while downloading one repo (collect_commits). Keys:
 "pos" (fix commits taken), "neg" (ordinary commits taken), "fix_fetch_failed", "fix_unusable",
 "repo_unavailable", "tmp_not_removed" (1 if the repo's temp folder could not be deleted), "tmp_bytes" (the size
-of the repo's temp folder just before it is deleted). main() adds them up over all repos, plus "repo_crashed"."""
+of the repo's temp folder just before it is deleted). build_repos() adds them up over all repos, plus "repo_crashed"."""
 
 # what collect_commits returns: (the rows of one repo, its RepoStats)
 RepoResult = tuple[list[DatasetRow], RepoStats]

@@ -5,7 +5,7 @@ Two functions, both reading the code as text and never running it:
   extract_features(code)             ->  what one version of a file contains: calls, imports, guards, ...
 
 Example: yaml.load(path) becomes yaml.safe_load(path)  ->  rule "unsafe-yaml-load", weight 4.0.
-All the rules, in tables: commit_features.md."""
+All the rules, in tables: docs/commit_features.md."""
 
 from __future__ import annotations
 

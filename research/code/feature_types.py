@@ -37,7 +37,7 @@ Example: config.py changes from
     5. Around the change: function (F:), class (C:), unchanged lines (X:)
         none here
 
-A ~ marks a part of a longer word. What each prefix means: features.py. More detail: commit_features.md."""
+A ~ marks a part of a longer word. What each prefix means: features.py. More detail: docs/commit_features.md."""
 
 
 StructFeatures = dict[str, float]
@@ -84,7 +84,7 @@ Example: two commits, each changing one file. "-" means the name isn't in the di
         rule_total                6       0
 
 Counts are stored as ln(1 + count): 0.69 is 1, 1.10 is 2, 1.39 is 3. A minus sign means a decrease.
-What the names in sections 1-3 mean: commit_features.md. The rules of section 4: security_rules.py."""
+What the names in sections 1-3 mean: docs/commit_features.md. The rules of section 4: security_rules.py."""
 
 
 class FeatureCache(TypedDict):

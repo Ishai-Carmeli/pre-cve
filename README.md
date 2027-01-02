@@ -10,15 +10,18 @@ BGU final project — Ishai Carmeli, Tamir Dalva.
 
 ## Status
 
-Two stages are done: a labeled dataset of fix commits from the [OSV](https://osv.dev) database, and a first model trained and tested on it.
+Three stages are done: a labeled dataset of fix commits from the [OSV](https://osv.dev) database, a first model trained and tested on it, and a filter that uses the model on any commit on GitHub.
 
-| Step | Script | Output |
+The model is a **first filter**, not the final detector. It skips the commits that are probably ordinary, and forwards the rest to a stronger model, which isn't built yet.
+
+| Step | Command | Output |
 |---|---|---|
-| 1. Download OSV PyPI records | `download_osv.py` | `osv_data/PyPI/*.json` |
-| 2. Build the dataset | `build_dataset_osv.py` | `dataset_osv.jsonl` |
-| 3. Train and evaluate | `train_model.py` | `model_osv.joblib` |
+| 1. Download OSV PyPI records | `python cli.py download` | `osv_data/PyPI/*.json` |
+| 2. Build the dataset | `python cli.py build` | `dataset_osv.jsonl` |
+| 3. Train and evaluate | `python cli.py train` | `model_osv.joblib` |
+| 4. Check one commit | `python cli.py check <link>` | `skip` or `forward` |
 
-All outputs go to `research/osv_run/`.
+The files go to `research/osv_run/`.
 
 **Dataset** (OSV records of 2026-11-17, built 2026-12-02): 7,560 commits from 930 projects, 2,524 of them security fixes and 5,036 ordinary commits. Each row is one commit: its message, the code before and after, and for fixes the advisory they fix.
 
@@ -31,30 +34,38 @@ All outputs go to `research/osv_run/`.
 
 AUC runs from 0.5 (guessing) to 1.0 (perfect). At 1% false alarms (1 in 100 ordinary commits flagged by mistake), the model catches about 1 in 5 security fixes, against 1 in 25 for the rules. If about 2% of real commits are security fixes, roughly 3 in 10 commits it flags at that setting would be real fixes.
 
+**As a first filter**, the model is set to forward 90% of the fixes. If 2% of real commits are fixes, this is what happens to 1,000 commits:
+
+| | Forwarded | Skipped |
+|---|---:|---:|
+| Fixes (20) | 18 | 2 |
+| Ordinary commits (980) | 481 | 499 |
+
+So the stronger model would have to check about half of the commits.
+
 ## Run
 
 Setup and commands: [research/README.md](research/README.md).
 
 ## Known issues
 
-Tracked in [research/Possible_Issues.md](research/Possible_Issues.md) and [research/Notes.MD](research/Notes.MD). The main ones:
+Tracked in [research/docs/Possible_Issues.md](research/docs/Possible_Issues.md) and [research/docs/Notes.MD](research/docs/Notes.MD). The main ones:
 - **Ordinary commits are unverified.** Fixes that OSV knows are never picked as ordinary commits (the label check finds 0 in the current dataset), but silent fixes that OSV doesn't know can still be among them.
 - **Weak evidence.** 69% of the fix rows rest only on a `web_ref` link (any link to a commit, not one marked as the fix). How many of those are not the actual fix is unknown.
 - **Near-duplicates.** Backports (cherry-picks) of one fix appear as separate rows, so train/test must be split by repo. Also, if some redis commits were in training and others in the test, the model could recognize redis's own names instead of learning what a fix looks like. So a repo is never divided between training and test. The split uses the repo's name, so a project with two names can still be in both.
 - **Dates.** `commit_date` is not when the fix landed on main, so lead time (`published − commit_date`) is approximate.
 - **Filters.** Code files named `news.py`, `changes.py`, `license.py`, … are dropped as documentation.
 
-Open question: the first model is trained on this OSV dataset; whether PySecDB (hand-verified labels) would give a better one is still open.
+We also considered PySecDB, which has hand-verified labels, but its license rules it out.
 
 ## Layout
 
 ```
+.github/workflows/   runs the tests on every push
 research/
   README.md          how to set up and run
   DOCKER.md          how to set up and use the Docker container
-  code/              scripts, and notes on the features and the OSV format
+  code/              the code and its tests
+  docs/              known issues, notes, tasks, and explanations of the features and the OSV format
   osv_run/           data: OSV records, dataset, model, logs, fix list (not in git)
-  Possible_Issues.md known issues in the code
-  Notes.MD           notes and open questions
-  Tasks.md           current tasks
 ```

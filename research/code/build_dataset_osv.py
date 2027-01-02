@@ -1,6 +1,6 @@
 """
 build_dataset_osv.py - build the training dataset from the OSV database
-(the replacement for build_dataset.py, which reads the PyPA YAML files / a GHSA json).
+(OSV already merges the PyPA and GitHub advisory databases, so it is the only source).
 
 Input : a folder of OSV records (*.json, one vulnerability each) - see download_osv.py
 Output: a .jsonl file, one commit per line, in the SAME format train_model.py already reads:

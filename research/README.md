@@ -17,6 +17,10 @@ How to set up the environment, build the dataset from the [OSV](https://osv.dev)
 | `code/model_service.py` | Saves and loads the trained model, and scores commits with it. Training and `commit_filter.py` both use it |
 | `code/commit_filter.py` | Uses the trained model: decides if a commit should be skipped or forwarded to a stronger model |
 | `code/command_handlers.py` | One function for each command in `cli.py`: calls the other files and prints the result |
+| `code/dataset_types.py`, `code/feature_types.py`, `code/model_types.py` | Names for the data shapes, with examples |
+| `code/my_logger.py` | Copies the printed output to a log file |
+| `code/tests/` | The tests. GitHub runs them on every push ([tests.yml](../.github/workflows/tests.yml)) |
+| `docs/` | Known issues, notes, tasks, and explanations of the features, the OSV format and the training algorithm |
 | `osv_run/` | All data and outputs, kept apart from the code (not in git) |
 
 `python cli.py run` does the same as the `download`, `build` and `train` commands one after the other. Each of them can also be run on its own (see "Running step by step"); both ways produce the same files in `osv_run/`.
@@ -125,6 +129,12 @@ Without `--no-train`, training starts after the dataset is built and the run end
 - `model_osv.joblib` **the new model**
 - `train_osv.log` everything step 3 printed: the results and thresholds (overwritten on every run)
 
+### The two tables in `train_osv.log`
+- **The first table** shows what happens at several thresholds, to see how strong the model is.
+- **The second table** shows what each possible skip line costs, per 1,000 real commits, and marks the one in use. Commits that score below it are skipped, and the others are forwarded to a stronger model. To move the line, change `SKIP_LINE_RECALL` in `train_model.py` (now 0.90, so 90% of the fixes are forwarded) and train again.
+
+Both depend on `--prior`, the assumed share of fixes among real commits (default 0.02).
+
 ### All flags of `python cli.py run`
 | Flag | Default | Meaning |
 |---|---|---|
@@ -191,6 +201,8 @@ pytest
 ```
 `requirements-dev.txt` has only what the tests need, so it isn't part of the image.
 
+GitHub also runs them after every push, on a clean machine with the same package versions. The result is in the "Actions" tab, and as a check mark or an X next to the commit.
+
 ## Checking a commit
 Once there is a trained model, paste the link of a commit on GitHub. In the container's shell, from `research/code/`:
 ```
@@ -201,6 +213,7 @@ It downloads only that commit and its parent, prints the decision and deletes th
 forward   score 0.551   above the skip line
 ```
 - `forward` means the commit is worth sending to the stronger model. It doesn't mean that the commit is a security fix. `skip` means it isn't worth sending.
+- The line between them is the skip line, which is saved in the model (see "The two tables in `train_osv.log`").
 - There is no score when the decision was made without the model, for example when the message names an advisory, or when the commit is a merge.
 - The link must have the full sha (40 characters). Links from a pull request (`.../pull/12/commits/<full sha>`) work too.
 - It uses `model_osv.joblib` from `research/osv_run/`. Another folder: `--workdir`.

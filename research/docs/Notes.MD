@@ -25,7 +25,7 @@ Solution: commits should be group by repositries.
 - We get atmost 12 commits out of every repository.
 
 - Finally block in work_repo ignore errors deleting tmp git folders.
-    - Fixed (commit d35cdec): rmtree clears the read-only flag and retries; folders it still cannot delete are counted in the summary.
+    - Fixed (commit c2abc37): rmtree clears the read-only flag and retries; folders it still cannot delete are counted in the summary.
 
 - pos_full contains only the fixes handled so far. When Step 4 picks negatives right after the first successful fix, the repo's later fixes aren't in pos_full yet. The fixes are ordered by advisory date, not commit date. So a later fix could have been committed before the first one, appear in its history, and be picked as a negative. It would then also be added as a positive when the loop reaches it.
     - Fixed: work_repo also gets all the repo's known fixes (all_fixes), and none of them is picked as a negative. The last full run, built before the fix, had 22 such rows (check_labels.py: "also a label-1 row").
