@@ -2,7 +2,7 @@
 """
 run_osv_pipeline.py - the whole process in one command:
 
-    1. download_osv.py        download the OSV PyPI database        -> <workdir>/osv_data/PyPI/*.json
+    1. cli.py download        download the OSV PyPI database        -> <workdir>/osv_data/PyPI/*.json
     2. cli.py build           fetch the fix commits + ordinary ones -> <workdir>/dataset_osv.jsonl
                                                                       (+ dataset_osv.log, fixes_osv.json)
     3. cli.py train           cross-validate + train                -> <workdir>/model_osv.joblib
@@ -67,7 +67,7 @@ def main():
         args.append("--force")
     if a.zip:
         args += ["--zip", a.zip]
-    run("download_osv.py", *args)
+    run("cli.py", "download", *args)
 
     # 2. dataset (resumable)
     args = ["--osv-dir", osv_dir, "--out", dataset, "--threads", a.threads, "--depth", a.depth,

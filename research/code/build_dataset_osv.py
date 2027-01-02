@@ -178,7 +178,7 @@ def build_dataset(settings: BuildSettings) -> None:
     """Build the dataset file, or continue a build that was stopped. Raises FileNotFoundError if there are no
     OSV records, and RuntimeError if they have no fix commits."""
     if not os.path.isdir(settings.records_dir):
-        raise FileNotFoundError(f"{settings.records_dir} is not a folder - run download_osv.py first")
+        raise FileNotFoundError(f"{settings.records_dir} is not a folder - run python cli.py download first")
     malware: MalStats = {
         "repos": set(),
         "commit_repos": set(),

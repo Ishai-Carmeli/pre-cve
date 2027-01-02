@@ -1,13 +1,12 @@
-#!/usr/bin/env python3
 """
 download_osv.py - download the public OSV vulnerability database for one ecosystem (default: PyPI)
-and unpack it into plain JSON files, one file per vulnerability.
+and unpack it into plain JSON files, one file per vulnerability. The command is in cli.py:
 
-    python download_osv.py                      # -> research/osv_run/osv_data/PyPI/*.json
-    python download_osv.py --workdir my_run     # -> my_run/osv_data/PyPI/*.json
-    python download_osv.py --out-dir my_osv     # -> my_osv/PyPI/*.json
-    python download_osv.py --force              # download again (OSV is updated every day)
-    python download_osv.py --zip all.zip        # you already downloaded the zip by hand
+    python cli.py download                      # -> research/osv_run/osv_data/PyPI/*.json
+    python cli.py download --workdir my_run     # -> my_run/osv_data/PyPI/*.json
+    python cli.py download --out-dir my_osv     # -> my_osv/PyPI/*.json
+    python cli.py download --force              # download again (OSV is updated every day)
+    python cli.py download --zip all.zip        # you already downloaded the zip by hand
 
 Source: https://osv-vulnerabilities.storage.googleapis.com/PyPI/all.zip  (public, no key, no payment).
 The OSV database already merges the PyPA advisory database, the GitHub advisory database and others,
@@ -17,7 +16,6 @@ Only the Python standard library is needed.
 """
 from __future__ import annotations
 
-import argparse
 import os
 import shutil
 import sys
@@ -25,11 +23,41 @@ import time
 import urllib.error
 import urllib.request
 import zipfile
+from dataclasses import dataclass
 
 URL = "https://osv-vulnerabilities.storage.googleapis.com/{eco}/all.zip"
-# research/osv_run: default folder for all inputs and outputs (the same as run_osv_pipeline.py). Found from
-# this file's location, so it does not depend on the folder the command is run from
-DEFAULT_WORKDIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "osv_run")
+
+
+@dataclass(frozen=True)
+class DownloadSettings:
+    """The options of the download command. cli.py creates it directly from the command line, so every field has the
+    name of an option there. The properties give the full paths."""
+    # name of the OSV database, e.g. "PyPI"
+    ecosystem: str
+    # folder for everything that has no path of its own
+    workdir: str
+    # parent folder of the records, None = in the work folder
+    out_dir: str | None
+    # where to download from, None = the public OSV address
+    url: str | None
+    # a zip that is already on this computer, None = download it
+    local_zip: str | None
+    # download and extract again even if there are records
+    force: bool
+    # don't delete the downloaded zip after extracting it
+    keep_zip: bool
+
+    @property
+    def osv_dir(self) -> str:
+        return self.out_dir or os.path.join(self.workdir, "osv_data")
+
+    @property
+    def records_dir(self) -> str:
+        return os.path.join(self.osv_dir, self.ecosystem)
+
+    @property
+    def download_url(self) -> str:
+        return self.url or URL.format(eco=self.ecosystem)
 
 
 def _mb(n: int) -> str:
@@ -37,7 +65,8 @@ def _mb(n: int) -> str:
 
 
 def fetch_zip(url: str, dest: str, retries: int = 3) -> None:
-    """Download `url` to `dest` (through a .part file, so a broken download never looks complete)."""
+    """Download `url` to `dest` (through a .part file, so a broken download never looks complete).
+    Raises RuntimeError if it still fails after the retries."""
     part = dest + ".part"
     last = None
     for attempt in range(1, retries + 1):
@@ -72,19 +101,21 @@ def fetch_zip(url: str, dest: str, retries: int = 3) -> None:
         time.sleep(3 * attempt)
     if os.path.exists(part):
         os.remove(part)
-    sys.exit(f"\ncould not download {url}\n  last error: {last}\n"
-             f"  manual fallback: open that URL in a browser, save the file, then run again with --zip <file>")
+    raise RuntimeError(f"\ncould not download {url}\n  last error: {last}\n"
+                       f"  manual fallback: open that URL in a browser, save the file, then run again with "
+                       f"--zip <file>")
 
 
 def extract(zip_path: str, out_dir: str) -> int:
     """Extract every .json member into `out_dir` (flat; only the base name is used, so a hostile
-    zip cannot write outside the folder). Returns the number of records."""
+    zip cannot write outside the folder). Returns the number of records, and raises RuntimeError if the zip is
+    corrupt."""
     os.makedirs(out_dir, exist_ok=True)
     n = 0
     with zipfile.ZipFile(zip_path) as z:
         bad = z.testzip()
         if bad:
-            sys.exit(f"the zip file is corrupt (first bad member: {bad}); delete it and download again")
+            raise RuntimeError(f"the zip file is corrupt (first bad member: {bad}); delete it and download again")
         for info in z.infolist():
             name = os.path.basename(info.filename)
             if info.is_dir() or not name.endswith(".json"):
@@ -95,50 +126,33 @@ def extract(zip_path: str, out_dir: str) -> int:
     return n
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--ecosystem", default="PyPI", help="OSV ecosystem name (default PyPI)")
-    ap.add_argument("--workdir", default=DEFAULT_WORKDIR,
-                    help="folder for all inputs and outputs (default: research/osv_run, as in run_osv_pipeline.py)")
-    ap.add_argument("--out-dir", default=None,
-                    help="parent folder; records go to <out-dir>/<ecosystem>/ (default: <workdir>/osv_data, "
-                         "so the records end up in <workdir>/osv_data/PyPI/)")
-    ap.add_argument("--url", default=None, help="override the download URL (mirror, or file:///... for tests)")
-    ap.add_argument("--zip", default=None, help="use this already-downloaded zip instead of downloading")
-    ap.add_argument("--force", action="store_true", help="download and extract again even if records exist")
-    ap.add_argument("--keep-zip", action="store_true", help="keep the zip file after extraction")
-    a = ap.parse_args()
-    # not given on the command line -> inside the work folder
-    a.out_dir = a.out_dir or os.path.join(a.workdir, "osv_data")
-
-    target = os.path.join(a.out_dir, a.ecosystem)
-    have = len([f for f in os.listdir(target) if f.endswith(".json")]) if os.path.isdir(target) else 0
-    if have and not a.force:
-        print(f"{target} already holds {have:,} records - nothing to do (use --force to refresh)")
+def download_records(settings: DownloadSettings) -> None:
+    """Get the records of one ecosystem as JSON files, unless they are already there. Raises RuntimeError if the
+    download fails or the zip has no usable records, and FileNotFoundError if the local zip doesn't exist."""
+    records_dir = settings.records_dir
+    have = len([f for f in os.listdir(records_dir) if f.endswith(".json")]) if os.path.isdir(records_dir) else 0
+    if have and not settings.force:
+        print(f"{records_dir} already holds {have:,} records - nothing to do (use --force to refresh)")
         return
 
-    os.makedirs(a.out_dir, exist_ok=True)
-    url = a.url or URL.format(eco=a.ecosystem)
-    if a.zip:
-        zip_path, downloaded = a.zip, False
+    os.makedirs(settings.osv_dir, exist_ok=True)
+    if settings.local_zip:
+        zip_path = settings.local_zip
         print(f"using local zip {zip_path}")
     else:
-        zip_path, downloaded = os.path.join(a.out_dir, f"{a.ecosystem}-all.zip"), True
-        print(f"downloading {url}")
-        fetch_zip(url, zip_path)
+        zip_path = os.path.join(settings.osv_dir, f"{settings.ecosystem}-all.zip")
+        print(f"downloading {settings.download_url}")
+        fetch_zip(settings.download_url, zip_path)
 
-    if a.force and os.path.isdir(target):
-        shutil.rmtree(target)                     # do not mix old and new records
-    print(f"extracting to {target} ...")
-    n = extract(zip_path, target)
+    if settings.force and os.path.isdir(records_dir):
+        # do not mix old and new records
+        shutil.rmtree(records_dir)
+    print(f"extracting to {records_dir} ...")
+    n = extract(zip_path, records_dir)
     if n == 0:
-        sys.exit("the zip contained no .json records - wrong file?")
-    with open(os.path.join(target, "_source.txt"), "w") as f:
-        f.write(f"url: {url}\ndownloaded: {time.strftime('%Y-%m-%d %H:%M:%S')}\nrecords: {n}\n")
-    if downloaded and not a.keep_zip:
+        raise RuntimeError("the zip contained no .json records - wrong file?")
+    with open(os.path.join(records_dir, "_source.txt"), "w") as f:
+        f.write(f"url: {settings.download_url}\ndownloaded: {time.strftime('%Y-%m-%d %H:%M:%S')}\nrecords: {n}\n")
+    if not settings.local_zip and not settings.keep_zip:
         os.remove(zip_path)
-    print(f"done: {n:,} OSV records in {target}")
-
-
-if __name__ == "__main__":
-    main()
+    print(f"done: {n:,} OSV records in {records_dir}")

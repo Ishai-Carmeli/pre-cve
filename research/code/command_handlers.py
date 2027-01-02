@@ -11,10 +11,20 @@ from dataclasses import dataclass
 
 from build_dataset_osv import BuildSettings, build_dataset
 from commit_filter import check_github_commit
+from download_osv import DownloadSettings, download_records
 from git_service import parse_commit_link
 from model_service import load_model
 from my_logger import start_logging
+from print_weights import print_weights
 from train_model import TrainSettings, train_model
+
+
+def handle_download(settings: DownloadSettings) -> None:
+    """Download the OSV records."""
+    try:
+        download_records(settings)
+    except (FileNotFoundError, RuntimeError) as error:
+        sys.exit(str(error))
 
 
 def handle_build(settings: BuildSettings) -> None:
@@ -44,6 +54,21 @@ def handle_train(settings: TrainSettings) -> None:
         start_logging(settings.log_path)
     try:
         train_model(settings)
+    except FileNotFoundError as error:
+        sys.exit(str(error))
+
+
+@dataclass(frozen=True)
+class WeightsSettings:
+    """The options of the weights command."""
+    # folder with the trained model
+    workdir: str
+
+
+def handle_weights(settings: WeightsSettings) -> None:
+    """Print the highest weights of the trained model."""
+    try:
+        print_weights(os.path.join(settings.workdir, "model_osv.joblib"))
     except FileNotFoundError as error:
         sys.exit(str(error))
 

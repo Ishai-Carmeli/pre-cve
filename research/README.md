@@ -11,15 +11,16 @@ How to set up the environment, build the dataset from the [OSV](https://osv.dev)
 | `code/commit_collector.py` | Collects the commits of one repo: its fixes and some ordinary commits, as dataset rows |
 | `code/dataset_statistics.py` | Prints the statistics of a dataset build: what was found in the OSV records, what failed, the disk space used, and a check of the labels |
 | `code/train_model.py` | Step 3: cross-validation and training; writes `model_osv.joblib` |
+| `code/print_weights.py` | Prints the 100 highest weights of the trained text model |
 | `code/git_service.py` | Everything that runs git: downloads commits from GitHub and reads the code files they changed |
 | `code/file_rules.py` | Which files of a commit the model sees: the filters by name and the size limits |
 | `code/model_service.py` | Saves and loads the trained model, and scores commits with it. Training and `commit_filter.py` both use it |
 | `code/commit_filter.py` | Uses the trained model: decides if a commit should be skipped or forwarded to a stronger model |
-| `code/cli.py` | The commands and their options: `build` builds the dataset, `train` trains the model, and `check` decides about one commit on GitHub |
+| `code/cli.py` | The commands and their options: `download` gets the OSV records, `build` builds the dataset, `train` trains the model, `weights` prints its highest weights, and `check` decides about one commit on GitHub |
 | `code/command_handlers.py` | One function for each command in `cli.py`: calls the other files and prints the result |
 | `osv_run/` | All data and outputs, kept apart from the code (not in git) |
 
-`run_osv_pipeline.py` only launches the other three scripts with the right paths and flags. Each of them can also be run on its own (see "Running step by step"); both ways produce the same files in `osv_run/`.
+`run_osv_pipeline.py` only runs the `download`, `build` and `train` commands of `cli.py` with the right paths and flags. Each of them can also be run on its own (see "Running step by step"); both ways produce the same files in `osv_run/`.
 
 ## Setup (once)
 The code runs in a Docker container that already has Python 3.13, git and all the packages, so there is no virtual environment to create. You need:
@@ -83,7 +84,7 @@ You can stop (Ctrl-C) and run the same command again:
 These commands do the same as `run_osv_pipeline.py` and use the same `research/osv_run/` folder by default. Run them in the container's shell, from `research/code/`; `../osv_run` is `research/osv_run`:
 ```
 # Step 1: download. Creates ../osv_run/osv_data/PyPI/ with the records (another folder: --workdir)
-python download_osv.py
+python cli.py download
 
 # Step 2: dataset. Reads and writes ../osv_run/ by default (another folder: --workdir)
 # statistics only, no git
@@ -94,6 +95,9 @@ python cli.py build --log --dump-fixes
 # Step 3: training. Reads ../osv_run/dataset_osv.jsonl, writes features_osv.pkl and model_osv.joblib next to it
 # (--log: also train_osv.log)
 python cli.py train --log
+
+# Optional: the 100 highest weights of the trained model (another folder: --workdir)
+python cli.py weights
 ```
 Step 1 must run first: step 2 reads the records it downloads.
 

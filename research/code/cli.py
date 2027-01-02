@@ -1,11 +1,17 @@
 """
 cli.py - the commands of this project and their options. command_handlers.py does the work.
 
-    # build the dataset from the OSV records
+    # download the OSV records
+    python cli.py download
+
+    # build the dataset from them
     python cli.py build --log --dump-fixes
 
     # train the model on that dataset
     python cli.py train --log
+
+    # print the highest weights of the trained model
+    python cli.py weights
 
     # skip this commit, or forward it to the stronger model?
     python cli.py check https://github.com/owner/name/commit/<full sha>
@@ -16,7 +22,16 @@ import argparse
 import os
 
 from build_dataset_osv import BuildSettings
-from command_handlers import CheckSettings, handle_build, handle_check, handle_train
+from command_handlers import (
+    CheckSettings,
+    WeightsSettings,
+    handle_build,
+    handle_check,
+    handle_download,
+    handle_train,
+    handle_weights,
+)
+from download_osv import DownloadSettings
 from features import LEGACY_FAMILIES
 from train_model import TrainSettings
 
@@ -34,11 +49,25 @@ def family_names(text: str) -> tuple[str, ...]:
     return tuple(text.split(","))
 
 
+def add_download_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--ecosystem", default="PyPI", help="OSV ecosystem name (default PyPI)")
+    parser.add_argument("--workdir", default=DEFAULT_WORKDIR,
+                        help="folder for all inputs and outputs (default: research/osv_run)")
+    parser.add_argument("--out-dir", default=None,
+                        help="parent folder; records go to <out-dir>/<ecosystem>/ (default: <workdir>/osv_data, "
+                             "so the records end up in <workdir>/osv_data/PyPI/)")
+    parser.add_argument("--url", default=None, help="override the download URL (mirror, or file:///... for tests)")
+    parser.add_argument("--zip", dest="local_zip", default=None,
+                        help="use this already-downloaded zip instead of downloading")
+    parser.add_argument("--force", action="store_true", help="download and extract again even if records exist")
+    parser.add_argument("--keep-zip", action="store_true", help="keep the zip file after extraction")
+
+
 def add_build_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--workdir", default=DEFAULT_WORKDIR,
                         help="folder for all inputs and outputs (default: research/osv_run)")
     parser.add_argument("--osv-dir", default=None,
-                        help="folder with OSV *.json records (default: <workdir>/osv_data/PyPI, from download_osv.py)")
+                        help="folder with OSV *.json records (default: <workdir>/osv_data/PyPI, from the download command)")
     parser.add_argument("--out", default=None, help="the dataset (default: <workdir>/dataset_osv.jsonl)")
     parser.add_argument("--max-repos", type=int, default=0,
                         help="0 = all repos (default); otherwise process this many")
@@ -83,6 +112,11 @@ def add_train_options(parser: argparse.ArgumentParser) -> None:
                              "(overwritten on every run)")
 
 
+def add_weights_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--workdir", default=DEFAULT_WORKDIR,
+                        help="folder with model_osv.joblib (default: research/osv_run)")
+
+
 def add_check_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("link", help="https://github.com/owner/name/commit/<full sha>")
     parser.add_argument("--workdir", default=DEFAULT_WORKDIR,
@@ -93,6 +127,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="The commands of this project.")
     commands = parser.add_subparsers(required=True, metavar="command")
 
+    download_parser = commands.add_parser("download", help="download the OSV records")
+    add_download_options(download_parser)
+    download_parser.set_defaults(handler=handle_download, settings_type=DownloadSettings)
+
     build_parser = commands.add_parser("build", help="build the dataset from the OSV records")
     add_build_options(build_parser)
     build_parser.set_defaults(handler=handle_build, settings_type=BuildSettings)
@@ -100,6 +138,10 @@ def main() -> None:
     train_parser = commands.add_parser("train", help="train the model on the dataset")
     add_train_options(train_parser)
     train_parser.set_defaults(handler=handle_train, settings_type=TrainSettings)
+
+    weights_parser = commands.add_parser("weights", help="print the highest weights of the trained model")
+    add_weights_options(weights_parser)
+    weights_parser.set_defaults(handler=handle_weights, settings_type=WeightsSettings)
 
     check_parser = commands.add_parser("check", help="skip a commit, or forward it to the stronger model?")
     add_check_options(check_parser)
