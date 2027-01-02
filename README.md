@@ -1,5 +1,7 @@
 # PreCVE
 
+[![tests](https://github.com/Ishai-Carmeli/pre-cve/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Ishai-Carmeli/pre-cve/actions/workflows/tests.yml)
+
 Detect **silent security fixes** in PyPI packages: commits that fix a vulnerability before any advisory (CVE / GHSA) is published.
 
 BGU final project — Ishai Carmeli, Tamir Dalva.
