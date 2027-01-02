@@ -1,9 +1,9 @@
 """
-train_model.py - train + honestly evaluate the silent-security-fix classifier.
+train_model.py - train + honestly evaluate the silent-security-fix classifier. The command is in cli.py:
 
-    python train_model.py                     # research/osv_run/dataset_osv.jsonl -> research/osv_run/model_osv.joblib
-    python train_model.py --workdir my_run    # the same file names, in another folder
-    python train_model.py --log               # also save everything printed to research/osv_run/train_osv.log
+    python cli.py train                     # research/osv_run/dataset_osv.jsonl -> research/osv_run/model_osv.joblib
+    python cli.py train --workdir my_run    # the same file names, in another folder
+    python cli.py train --log               # also save everything printed to research/osv_run/train_osv.log
 
 Evaluation = 5-fold GroupKFold BY REPOSITORY: the model is always tested on projects it
 has never seen (otherwise it would just memorise project-specific vocabulary).
@@ -12,14 +12,13 @@ should expect in real life, where security commits are rare (prior given by --pr
 """
 from __future__ import annotations
 
-import argparse
 import json
 import multiprocessing as mp
 import os
 import pickle
 import warnings
+from dataclasses import dataclass
 
-import joblib
 import numpy as np
 from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.feature_extraction import DictVectorizer
@@ -31,20 +30,49 @@ from sklearn.preprocessing import MaxAbsScaler
 from scipy.sparse import hstack
 
 from feature_types import FeatureCache, StructFeatures
-from features import LEGACY_FAMILIES, commit_features, filter_text
-from model_service import predict
-from model_types import FittedModels, Thresholds
-from my_logger import start_logging
-
-warnings.filterwarnings("ignore")
-
+from features import commit_features, filter_text
+from model_service import predict, save_model
+from model_types import FittedModels, ModelScores, SavedModel, Thresholds
 
 # share of the fixes that must be forwarded to the stronger model. A higher value loses fewer fixes, but forwards
 # more ordinary commits
 SKIP_LINE_RECALL = 0.86
-# research/osv_run: default folder for all inputs and outputs (the same as run_osv_pipeline.py). Found from
-# this file's location, so it does not depend on the folder the command is run from
-DEFAULT_WORKDIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "osv_run")
+
+
+@dataclass(frozen=True)
+class TrainSettings:
+    """The options of the train command. cli.py creates it directly from the command line, so every field has the
+    name of an option there. The properties give the full paths."""
+    # folder for everything that has no path of its own
+    workdir: str
+    # the dataset file, None = in the work folder
+    data: str | None
+    # file with the features of the dataset, None = in the work folder. Calculated only if it doesn't exist
+    cache: str | None
+    # file for the trained model, None = in the work folder
+    out: str | None
+    # file for a copy of the printed output: None = don't write it, "" = in the work folder
+    log: str | None
+    # the assumed share of security fixes among real commits
+    prior: float
+    # which groups of words the model learns from, e.g. ("base", "path")
+    families: tuple[str, ...]
+
+    @property
+    def dataset_path(self) -> str:
+        return self.data or os.path.join(self.workdir, "dataset_osv.jsonl")
+
+    @property
+    def cache_path(self) -> str:
+        return self.cache or os.path.join(self.workdir, "features_osv.pkl")
+
+    @property
+    def model_path(self) -> str:
+        return self.out or os.path.join(self.workdir, "model_osv.joblib")
+
+    @property
+    def log_path(self) -> str | None:
+        return os.path.join(self.workdir, "train_osv.log") if self.log == "" else self.log
 
 
 def _work(line):
@@ -126,94 +154,112 @@ def choose_skip_threshold(true_labels: np.ndarray, scores: np.ndarray, target_re
     return float(curve_thresholds[point_index])
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--workdir", default=DEFAULT_WORKDIR,
-                    help="folder for all inputs and outputs (default: research/osv_run, as in run_osv_pipeline.py)")
-    ap.add_argument("--data", default=None, help="the dataset (default: <workdir>/dataset_osv.jsonl)")
-    ap.add_argument("--cache", default=None,
-                    help="feature cache, reused without checking (default: <workdir>/features_osv.pkl)")
-    ap.add_argument("--out", default=None, help="the trained model (default: <workdir>/model_osv.joblib)")
-    ap.add_argument("--prior", type=float, default=0.02, help="assumed share of security commits in real traffic")
-    ap.add_argument("--families", default=",".join(LEGACY_FAMILIES),
-                    help="feature families to train on (base,calls,ast,ctx,path); default = the best measured: base,path")
-    ap.add_argument("--log", nargs="?", const="", default=None, metavar="PATH",
-                    help="also copy the printed output to a log file; without PATH: <workdir>/train_osv.log "
-                         "(overwritten on every run)")
-    a = ap.parse_args()
-    # paths not given on the command line go into the work folder
-    a.data = a.data or os.path.join(a.workdir, "dataset_osv.jsonl")
-    a.cache = a.cache or os.path.join(a.workdir, "features_osv.pkl")
-    a.out = a.out or os.path.join(a.workdir, "model_osv.joblib")
-    # "" = --log was given without a path -> use the default name
-    if a.log == "":
-        a.log = os.path.join(a.workdir, "train_osv.log")
-    if a.log:
-        start_logging(a.log)
-    fams = tuple(a.families.split(","))
-    # which data and settings this run used, so two logs can be compared
-    print(f"data: {a.data}\nfamilies: {','.join(fams)}  prior: {a.prior}")
+def choose_f1_threshold(true_labels: np.ndarray, scores: np.ndarray) -> float:
+    """The threshold with the best F1 on our dataset."""
+    def f1_at(threshold: float) -> float:
+        predicted_fix = scores >= threshold
+        caught_fixes = (predicted_fix & (true_labels == 1)).sum()
+        false_alarms = (predicted_fix & (true_labels == 0)).sum()
+        missed_fixes = (~predicted_fix & (true_labels == 1)).sum()
+        return 2 * caught_fixes / max(1, 2 * caught_fixes + false_alarms + missed_fixes)
+    return float(max(np.linspace(0.2, 0.95, 151), key=f1_at))
 
-    features : FeatureCache = load(a.data, a.cache)
-    features["text"] = [filter_text(t, fams) for t in features["text"]]
-    y : np.ndarray = features["y"]
-    groups : np.ndarray = features["groups"]
-    print(f"{len(y)} commits ({int(y.sum())} security / {int((1-y).sum())} ordinary) from {len(set(groups))} repos")
-    oof = {k: np.zeros(len(y)) for k in ("lr", "gb", "ens")}
 
-    for fold, (train, test) in enumerate(GroupKFold(n_splits=5).split(np.zeros(len(y)), y, groups)):
-        m : FittedModels = fit_models(
-            [features["text"][i] for i in train], 
-            [features["struct"][i] for i in train], 
-            y[train]
+def cross_validate(features: FeatureCache) -> ModelScores:
+    """Score every commit with models that never saw its repo: split the repos into 5 folds, and score each fold
+    with models trained on the other 4."""
+    labels = features["y"]
+    scores: ModelScores = {
+        "text_model": np.zeros(len(labels)),
+        "structure_model": np.zeros(len(labels)),
+        "blended": np.zeros(len(labels)),
+    }
+    folds = GroupKFold(n_splits=5).split(np.zeros(len(labels)), labels, features["groups"])
+    for fold, (train, test) in enumerate(folds, start=1):
+        models = fit_models(
+            [features["text"][i] for i in train],
+            [features["struct"][i] for i in train],
+            labels[train],
         )
-
-        p_lr, p_gb, p = predict(
-            m,
+        text_model_scores, structure_model_scores, blended_scores = predict(
+            models,
             [features["text"][i] for i in test],
-            [features["struct"][i] for i in test]
+            [features["struct"][i] for i in test],
         )
-        
-        oof["lr"][test], oof["gb"][test], oof["ens"][test] = p_lr, p_gb, p
-        print(f"  fold {fold+1}: AUC ens = {roc_auc_score(y[test], p):.3f}", flush=True)
+        scores["text_model"][test] = text_model_scores
+        scores["structure_model"][test] = structure_model_scores
+        scores["blended"][test] = blended_scores
+        print(f"  fold {fold}: AUC ens = {roc_auc_score(labels[test], blended_scores):.3f}", flush=True)
+    return scores
 
-    baseline = np.array([s.get("rule_total", 0.0) for s in features["struct"]])
+
+def print_model_comparison(features: FeatureCache, scores: ModelScores, security_prior: float) -> None:
+    """One line for each model, and one for the hand-written rules alone, which the models should beat."""
+    labels = features["y"]
+    rule_scores = np.array([struct.get("rule_total", 0.0) for struct in features["struct"]])
     print("\n=== repo-wise cross-validated results (unseen projects) ===")
-    report("hand-written rules", y, baseline, a.prior)
-    report("text model (LR)", y, oof["lr"], a.prior)
-    report("structure model (GB)", y, oof["gb"], a.prior)
-    report("ensemble", y, oof["ens"], a.prior)
+    report("hand-written rules", labels, rule_scores, security_prior)
+    report("text model (LR)", labels, scores["text_model"], security_prior)
+    report("structure model (GB)", labels, scores["structure_model"], security_prior)
+    report("ensemble", labels, scores["blended"], security_prior)
 
-    ts = np.linspace(0.2, 0.95, 151)
-    def f1_at(t):
-        pred = oof["ens"] >= t
-        tp = (pred & (y == 1)).sum(); fp = (pred & (y == 0)).sum(); fn = ((~pred) & (y == 1)).sum()
-        return 2 * tp / max(1, 2 * tp + fp + fn)
+
+def print_threshold_table(true_labels: np.ndarray, scores: np.ndarray, f1_threshold: float,
+                          security_prior: float) -> None:
+    """What happens at several thresholds: how many fixes are caught, and how many ordinary commits come along."""
+    print(f"\nthreshold   recall   false-alarm-rate   precision(on this mix)   "
+          f"precision if {security_prior:.1%} are security")
+    for threshold in (0.30, 0.40, f1_threshold, 0.55, 0.65, 0.80):
+        predicted_fix = scores >= threshold
+        caught_fixes = (predicted_fix & (true_labels == 1)).sum()
+        false_alarms = (predicted_fix & (true_labels == 0)).sum()
+        recall = caught_fixes / true_labels.sum()
+        false_alarm_rate = false_alarms / (true_labels == 0).sum()
+        precision_here = caught_fixes / max(1, caught_fixes + false_alarms)
+        precision_in_real_life = recall * security_prior / (
+            recall * security_prior + false_alarm_rate * (1 - security_prior))
+        print(f"{threshold:>8.3f}   {recall:>5.0%}    {false_alarm_rate:>8.0%}           {precision_here:>8.0%}"
+              f"                {precision_in_real_life:>8.0%}")
+
+
+def print_top_words(models: FittedModels) -> None:
+    """The words with the strongest weights in the text model, to see if they make sense."""
+    words = np.array(models["tf"].get_feature_names_out())
+    weights = models["lr"].coef_[0][:len(words)]
+    lowest_first = np.argsort(weights)
+    print("\nwords pushing towards SECURITY :", ", ".join(words[lowest_first[-25:][::-1]]))
+    print("words pushing towards ORDINARY :", ", ".join(words[lowest_first[:15]]))
+
+
+def train_model(settings: TrainSettings) -> None:
+    """Measure the model with cross-validation, choose its thresholds, and then train it on all the commits and
+    save it. Raises FileNotFoundError if there is no dataset."""
+    warnings.filterwarnings("ignore")
+    # which data and settings this run used, so two logs can be compared
+    print(f"data: {settings.dataset_path}\nfamilies: {','.join(settings.families)}  prior: {settings.prior}")
+    features = load(settings.dataset_path, settings.cache_path)
+    features["text"] = [filter_text(text, settings.families) for text in features["text"]]
+    labels = features["y"]
+    print(f"{len(labels)} commits ({int(labels.sum())} security / {int((1 - labels).sum())} ordinary) "
+          f"from {len(set(features['groups']))} repos")
+
+    scores = cross_validate(features)
+    print_model_comparison(features, scores, settings.prior)
     thresholds: Thresholds = {
-        "skip": choose_skip_threshold(y, oof["ens"], SKIP_LINE_RECALL),
-        "binary": float(max(ts, key=f1_at)),
+        "skip": choose_skip_threshold(labels, scores["blended"], SKIP_LINE_RECALL),
+        "binary": choose_f1_threshold(labels, scores["blended"]),
     }
     print("\nthresholds (from out-of-fold):", thresholds)
-    print(f"\nthreshold   recall   false-alarm-rate   precision(on this mix)   precision if {a.prior:.1%} are security")
-    for t in (0.30, 0.40, thresholds["binary"], 0.55, 0.65, 0.80):
-        pred = oof["ens"] >= t
-        tp = (pred & (y == 1)).sum(); fp = (pred & (y == 0)).sum()
-        rec, fpr_ = tp / y.sum(), fp / (y == 0).sum()
-        print(f"{t:>8.3f}   {rec:>5.0%}    {fpr_:>8.0%}           {tp / max(1, tp + fp):>8.0%}"
-              f"                {rec * a.prior / (rec * a.prior + fpr_ * (1 - a.prior)):>8.0%}")
+    print_threshold_table(labels, scores["blended"], thresholds["binary"], settings.prior)
 
-    m = fit_models(features["text"], features["struct"], y)
-    joblib.dump({"models": m, "thresholds": thresholds, "n_train": int(len(y)), "prior": a.prior,
-                 "families": fams}, a.out)
-    print("saved", a.out)
-
-    # most informative words, for sanity
-    names = np.array(m["tf"].get_feature_names_out())
-    w = m["lr"].coef_[0][:len(names)]
-    top = np.argsort(w)
-    print("\nwords pushing towards SECURITY :", ", ".join(names[top[-25:][::-1]]))
-    print("words pushing towards ORDINARY :", ", ".join(names[top[:15]]))
-
-
-if __name__ == "__main__":
-    main()
+    models = fit_models(features["text"], features["struct"], labels)
+    saved_model: SavedModel = {
+        "models": models,
+        "thresholds": thresholds,
+        "n_train": len(labels),
+        "prior": settings.prior,
+        "families": settings.families,
+    }
+    save_model(settings.model_path, saved_model)
+    print("saved", settings.model_path)
+    print_top_words(models)

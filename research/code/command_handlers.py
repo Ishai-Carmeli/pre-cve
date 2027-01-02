@@ -14,6 +14,7 @@ from commit_filter import check_github_commit
 from git_service import parse_commit_link
 from model_service import load_model
 from my_logger import start_logging
+from train_model import TrainSettings, train_model
 
 
 def handle_build(settings: BuildSettings) -> None:
@@ -30,9 +31,21 @@ def handle_build(settings: BuildSettings) -> None:
         print("\ninterrupted - finished repos are saved; run the same command again to continue", flush=True)
         sys.exit(130)
     if not settings.dry_run:
-        print(f"next: python train_model.py --data {settings.dataset_path} "
+        print(f"next: python cli.py train --data {settings.dataset_path} "
               f"--cache {os.path.join(data_dir, 'features_osv.pkl')} "
               f"--out {os.path.join(data_dir, 'model_osv.joblib')}")
+
+
+def handle_train(settings: TrainSettings) -> None:
+    """Train the model on a dataset that build made."""
+    # created first: otherwise a missing folder is noticed only after calculating the features, which takes minutes
+    os.makedirs(settings.workdir, exist_ok=True)
+    if settings.log_path:
+        start_logging(settings.log_path)
+    try:
+        train_model(settings)
+    except FileNotFoundError as error:
+        sys.exit(str(error))
 
 
 @dataclass(frozen=True)

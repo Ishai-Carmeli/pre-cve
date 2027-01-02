@@ -5,7 +5,7 @@ run_osv_pipeline.py - the whole process in one command:
     1. download_osv.py        download the OSV PyPI database        -> <workdir>/osv_data/PyPI/*.json
     2. cli.py build           fetch the fix commits + ordinary ones -> <workdir>/dataset_osv.jsonl
                                                                       (+ dataset_osv.log, fixes_osv.json)
-    3. train_model.py         cross-validate + train                -> <workdir>/model_osv.joblib
+    3. cli.py train           cross-validate + train                -> <workdir>/model_osv.joblib
                                                                       (+ train_osv.log)
 
     python run_osv_pipeline.py                       # everything, into research/osv_run
@@ -86,7 +86,7 @@ def main():
     if os.path.exists(cache) and os.path.getmtime(cache) < os.path.getmtime(dataset):
         os.remove(cache)
         print("dataset changed since the last run -> features will be recomputed")
-    run("train_model.py", "--data", dataset, "--cache", cache, "--out", model,
+    run("cli.py", "train", "--data", dataset, "--cache", cache, "--out", model,
         "--log", os.path.join(wd, "train_osv.log"))
     print(f"\nall done.\n  dataset: {dataset}\n  model  : {model}\n"
           f"  (your original model.joblib was not changed)")

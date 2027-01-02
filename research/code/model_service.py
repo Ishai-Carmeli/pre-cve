@@ -1,5 +1,5 @@
 """
-model_service.py - loads the trained model and scores commits with it.
+model_service.py - saves and loads the trained model, and scores commits with it.
 
     saved_model = load_model("model_osv.joblib")
     _, _, scores = predict(saved_model["models"], [text], [struct])
@@ -15,6 +15,11 @@ from model_types import FittedModels, SavedModel
 
 # weight of the text model in the final blend (chosen by cross-validation)
 W_LR = 0.85
+
+
+def save_model(path: str, saved_model: SavedModel) -> None:
+    """Write the file that load_model reads."""
+    joblib.dump(saved_model, path)
 
 
 def load_model(path: str) -> SavedModel:

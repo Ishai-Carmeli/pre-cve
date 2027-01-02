@@ -13,9 +13,9 @@ How to set up the environment, build the dataset from the [OSV](https://osv.dev)
 | `code/train_model.py` | Step 3: cross-validation and training; writes `model_osv.joblib` |
 | `code/git_service.py` | Everything that runs git: downloads commits from GitHub and reads the code files they changed |
 | `code/file_rules.py` | Which files of a commit the model sees: the filters by name and the size limits |
-| `code/model_service.py` | Loads the trained model and scores commits with it. Training and `commit_filter.py` both use it |
+| `code/model_service.py` | Saves and loads the trained model, and scores commits with it. Training and `commit_filter.py` both use it |
 | `code/commit_filter.py` | Uses the trained model: decides if a commit should be skipped or forwarded to a stronger model |
-| `code/cli.py` | The commands and their options: `build` builds the dataset, and `check` decides about one commit on GitHub |
+| `code/cli.py` | The commands and their options: `build` builds the dataset, `train` trains the model, and `check` decides about one commit on GitHub |
 | `code/command_handlers.py` | One function for each command in `cli.py`: calls the other files and prints the result |
 | `osv_run/` | All data and outputs, kept apart from the code (not in git) |
 
@@ -93,7 +93,7 @@ python cli.py build --log --dump-fixes
 
 # Step 3: training. Reads ../osv_run/dataset_osv.jsonl, writes features_osv.pkl and model_osv.joblib next to it
 # (--log: also train_osv.log)
-python train_model.py --log
+python cli.py train --log
 ```
 Step 1 must run first: step 2 reads the records it downloads.
 

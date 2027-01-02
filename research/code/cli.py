@@ -4,6 +4,9 @@ cli.py - the commands of this project and their options. command_handlers.py doe
     # build the dataset from the OSV records
     python cli.py build --log --dump-fixes
 
+    # train the model on that dataset
+    python cli.py train --log
+
     # skip this commit, or forward it to the stronger model?
     python cli.py check https://github.com/owner/name/commit/<full sha>
 """
@@ -13,7 +16,9 @@ import argparse
 import os
 
 from build_dataset_osv import BuildSettings
-from command_handlers import CheckSettings, handle_build, handle_check
+from command_handlers import CheckSettings, handle_build, handle_check, handle_train
+from features import LEGACY_FAMILIES
+from train_model import TrainSettings
 
 # research/osv_run, regardless of the folder the command is run from
 DEFAULT_WORKDIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "osv_run")
@@ -22,6 +27,11 @@ DEFAULT_WORKDIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(_
 def repo_names(text: str) -> set[str]:
     """"owner/a, owner/b" -> {"owner/a", "owner/b"}"""
     return {name.strip().lower() for name in text.split(",") if name.strip()}
+
+
+def family_names(text: str) -> tuple[str, ...]:
+    """"base,path" -> ("base", "path")"""
+    return tuple(text.split(","))
 
 
 def add_build_options(parser: argparse.ArgumentParser) -> None:
@@ -57,6 +67,22 @@ def add_build_options(parser: argparse.ArgumentParser) -> None:
                              "(overwritten on every run)")
 
 
+def add_train_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--workdir", default=DEFAULT_WORKDIR,
+                        help="folder for all inputs and outputs (default: research/osv_run)")
+    parser.add_argument("--data", default=None, help="the dataset (default: <workdir>/dataset_osv.jsonl)")
+    parser.add_argument("--cache", default=None,
+                        help="feature cache, reused without checking (default: <workdir>/features_osv.pkl)")
+    parser.add_argument("--out", default=None, help="the trained model (default: <workdir>/model_osv.joblib)")
+    parser.add_argument("--prior", type=float, default=0.02, help="assumed share of security commits in real traffic")
+    parser.add_argument("--families", type=family_names, default=",".join(LEGACY_FAMILIES),
+                        help="feature families to train on (base,calls,ast,ctx,path); default = the best measured: "
+                             "base,path")
+    parser.add_argument("--log", nargs="?", const="", default=None, metavar="PATH",
+                        help="also copy the printed output to a log file; without PATH: <workdir>/train_osv.log "
+                             "(overwritten on every run)")
+
+
 def add_check_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("link", help="https://github.com/owner/name/commit/<full sha>")
     parser.add_argument("--workdir", default=DEFAULT_WORKDIR,
@@ -70,6 +96,10 @@ def main() -> None:
     build_parser = commands.add_parser("build", help="build the dataset from the OSV records")
     add_build_options(build_parser)
     build_parser.set_defaults(handler=handle_build, settings_type=BuildSettings)
+
+    train_parser = commands.add_parser("train", help="train the model on the dataset")
+    add_train_options(train_parser)
+    train_parser.set_defaults(handler=handle_train, settings_type=TrainSettings)
 
     check_parser = commands.add_parser("check", help="skip a commit, or forward it to the stronger model?")
     add_check_options(check_parser)

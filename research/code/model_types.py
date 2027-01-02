@@ -6,6 +6,7 @@ holds when you hover over it.
 """
 from typing import Literal, TypedDict
 
+import numpy as np
 from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.feature_extraction import DictVectorizer
 from sklearn.feature_extraction.text import TfidfVectorizer
@@ -25,6 +26,15 @@ class FittedModels(TypedDict):
     lr: LogisticRegression
     # the structure model: gradient boosting on the unscaled struct numbers
     gb: HistGradientBoostingClassifier
+
+
+class ModelScores(TypedDict):
+    """The scores of all the commits from each model, as cross_validate() returns them. Position i in each array is
+    the same commit."""
+    text_model: np.ndarray
+    structure_model: np.ndarray
+    # the final score: 85% text model, 15% structure model
+    blended: np.ndarray
 
 
 class Thresholds(TypedDict):
