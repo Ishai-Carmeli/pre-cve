@@ -2,9 +2,24 @@
   <img src=".github/logo.png" alt="PreCVE" width="420">
 </p>
 
-# PreCVE
+<p align="center">
+  <a href="https://github.com/Ishai-Carmeli/pre-cve/actions/workflows/tests.yml"><img src="https://github.com/Ishai-Carmeli/pre-cve/actions/workflows/tests.yml/badge.svg?branch=main" alt="tests"></a>
+</p>
 
-[![tests](https://github.com/Ishai-Carmeli/pre-cve/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Ishai-Carmeli/pre-cve/actions/workflows/tests.yml)
+<p align="center">
+  <a href="https://www.python.org"><img src="https://img.shields.io/badge/Python_3.13-1C2330?style=for-the-badge&logo=python&logoColor=3776AB" alt="Python 3.13"></a>
+  <a href="https://scikit-learn.org"><img src="https://img.shields.io/badge/scikit--learn-1C2330?style=for-the-badge&logo=scikitlearn&logoColor=F7931E" alt="scikit-learn"></a>
+  <a href="https://numpy.org"><img src="https://img.shields.io/badge/NumPy-1C2330?style=for-the-badge&logo=numpy&logoColor=4DABCF" alt="NumPy"></a>
+</p>
+
+<p align="center">
+  <a href="https://git-scm.com"><img src="https://img.shields.io/badge/Git-1C2330?style=for-the-badge&logo=git&logoColor=F05032" alt="Git"></a>
+  <a href="https://www.docker.com"><img src="https://img.shields.io/badge/Docker-1C2330?style=for-the-badge&logo=docker&logoColor=2496ED" alt="Docker"></a>
+  <a href="https://pytest.org"><img src="https://img.shields.io/badge/pytest-1C2330?style=for-the-badge&logo=pytest&logoColor=0A9EDC" alt="pytest"></a>
+  <a href="https://docs.github.com/actions"><img src="https://img.shields.io/badge/GitHub_Actions-1C2330?style=for-the-badge&logo=githubactions&logoColor=2088FF" alt="GitHub Actions"></a>
+</p>
+
+# PreCVE
 
 Detect **silent security fixes** in PyPI packages: commits that fix a vulnerability before any advisory (CVE / GHSA) is published.
 
