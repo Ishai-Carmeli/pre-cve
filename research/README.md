@@ -21,6 +21,71 @@ How to set up the environment, build the dataset from the [OSV](https://osv.dev)
 
 `python cli.py run` does the same as the `download`, `build` and `train` commands one after the other. Each of them can also be run on its own (see "Running step by step"); both ways produce the same files in `osv_run/`.
 
+## Architecture
+Every command takes the same path: `cli.py` reads the options, `command_handlers.py` calls the file that does the work, and that file uses the shared ones below it.
+
+### Which file uses which
+An arrow means "uses", for example `train_model.py` uses `features.py`.
+
+```mermaid
+flowchart TD
+    cli["cli.py<br>commands and options"] --> handlers["command_handlers.py<br>one function per command"]
+
+    handlers --> download["download_osv.py<br>command: download"]
+    handlers --> build["build_dataset_osv.py<br>command: build"]
+    handlers --> train["train_model.py<br>command: train"]
+    handlers --> weights["print_weights.py<br>command: weights"]
+    handlers --> filter["commit_filter.py<br>command: check"]
+    handlers --> git
+    handlers --> model
+
+    subgraph dataset["Dataset"]
+        build --> records["osv_records.py<br>finds the fix commits"]
+        build --> collector["commit_collector.py<br>commits of one repo"]
+        build --> statistics["dataset_statistics.py<br>prints the statistics"]
+        collector --> records
+        collector --> statistics
+    end
+
+    subgraph shared["Shared by the dataset, the training and the filter"]
+        git["git_service.py<br>everything that runs git"] --> rules["file_rules.py<br>which files the model sees"]
+        features["features.py<br>commit to words and numbers"] --> security["security_rules.py<br>hand-written rules"]
+        model["model_service.py<br>saves, loads and scores"]
+    end
+
+    records --> git
+    collector --> git
+    train --> features
+    train --> model
+    filter --> git
+    filter --> features
+    filter --> model
+```
+
+To keep it readable, the map leaves out:
+- `dataset_types.py`, `feature_types.py` and `model_types.py`: the names of the data shapes, used almost everywhere.
+- `my_logger.py`: copies the printed output to a log file. Only `command_handlers.py` uses it.
+- The settings classes that `cli.py` takes from `download_osv.py`, `build_dataset_osv.py` and `train_model.py`, to turn the options into one object.
+
+`commit_filter.py` uses the same `git_service.py`, `features.py` and `model_service.py` as the dataset and the training. So a new commit is read and scored exactly like the commits that the model learned from.
+
+### What goes in and out of each command
+Rounded boxes are commands, and the others are files in the work folder or outside sources.
+
+```mermaid
+flowchart LR
+    osv["OSV database"] --> download(["download"]) --> json["osv_data/PyPI/*.json"]
+    json --> build(["build"]) --> dataset["dataset_osv.jsonl"]
+    github["GitHub"] --> build
+    dataset --> train(["train"]) --> model["model_osv.joblib"]
+    train <--> cache["features_osv.pkl<br>reused if it exists"]
+    model --> check(["check"]) --> decision["skip or forward"]
+    github --> check
+    model --> weights(["weights"]) --> words["highest weights"]
+```
+
+`run` does `download`, `build` and `train` in this order.
+
 ## Setup (once)
 The code runs in a Docker container that already has Python 3.13, git and all the packages, so there is no virtual environment to create. You need:
 - **Docker Desktop**, installed and running.
