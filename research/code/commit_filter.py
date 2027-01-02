@@ -52,9 +52,7 @@ def check_commit(repo: str, sha: str, saved_model: SavedModel) -> CommitDecision
 
 def check_github_commit(repo_name: str, sha: str, saved_model: SavedModel) -> CommitDecision:
     """Download one commit from GitHub, decide what to do with it, and delete the download. Raises ValueError if the
-    sha isn't a full one, because GitHub doesn't accept short ones."""
-    if not re.fullmatch(r"[0-9a-f]{40}", sha):
-        raise ValueError(f"{sha} isn't a full sha (40 characters of 0-9 and a-f)")
+    sha isn't a full one."""
     repo = create_temp_repo(repo_name)
     try:
         # depth=2: the commit and its parent, which has the files as they were before

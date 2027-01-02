@@ -2,7 +2,7 @@
 git_service.py - everything that runs git: downloads commits from GitHub and reads the code files they changed.
 
     repo = create_temp_repo("owner/name")
-    fetch_commit(repo, "53316b57", depth=2)
+    fetch_commit(repo, "<full sha>", depth=2)
     read_code_files(repo, "53316b57", "53316b57^")
     delete_temp_repo(repo)
 """
@@ -29,6 +29,8 @@ GIT_ENV = {
     "GIT_TERMINAL_PROMPT": "0",
     "GIT_ASKPASS": "true",
 }
+# GitHub only downloads a commit by its full sha
+FULL_SHA = re.compile(r"[0-9a-f]{40}")
 # the link of a commit, also when it was opened from a pull request (.../pull/12/commits/<sha>)
 COMMIT_LINK = re.compile(r"https?://(?:www\.)?github\.com/([\w.-]+/[\w.-]+?)(?:\.git)?/"
                          r"(?:commit/|pull/\d+/commits/)([0-9a-fA-F]{7,40})(?![0-9A-Za-z])")
@@ -82,7 +84,11 @@ def create_temp_repo(repo_name: str) -> str:
 
 
 def fetch_commit(repo: str, sha: str, depth: int) -> None:
-    """Download one commit and the depth-1 commits before it. Tries again if the network fails."""
+    """Download one commit and the depth-1 commits before it. Tries again if the network fails. Raises ValueError if
+    the sha isn't a full one."""
+    # also keeps text such as "--upload-pack=..." away from git, which would read it as an option
+    if not FULL_SHA.fullmatch(sha):
+        raise ValueError(f"{sha} isn't a full sha (40 characters of 0-9 and a-f)")
     for attempt in range(1, FETCH_ATTEMPTS + 1):
         try:
             run_git(repo, "fetch", "-q", f"--depth={depth}", "origin", sha, timeout_seconds=FETCH_TIMEOUT_SECONDS)
