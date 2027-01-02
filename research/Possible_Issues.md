@@ -210,11 +210,11 @@ Sorted by when each issue starts to matter:
 - **Effect:** none on the results, but comparing this row (AUC 0.833) with `structure model (GB)` (0.770) doesn't answer the "only struct vs only text" question in `Notes.MD`.
 - **Possible fix:** rename the row, and train on the words alone when we want that comparison.
 
-### 16. No tests (features.py is tested since 2027-01-02)
-- **Where:** `research/code/`, mainly [train_model.py](code/train_model.py)
-- **Problem:** only `features.py` has tests ([test_features.py](code/tests/test_features.py)). They cover the `base` and `path` words, `struct` and 2 of the 42 security rules. Nothing checks the training, the other rules, or the `calls`, `ast` and `ctx` words.
+### 16. Most of the code has no tests (features.py and train_model.py are tested since 2027-01-02)
+- **Where:** `research/code/`, mainly [security_rules.py](code/security_rules.py)
+- **Problem:** only two files have tests. [test_features.py](code/tests/test_features.py) covers the `base` and `path` words, `struct` and 2 of the 42 security rules. [test_train_model.py](code/tests/test_train_model.py) covers the skip line, keeping each repo in one fold, and saving and loading the model. Nothing checks the other rules, the `calls`, `ast` and `ctx` words, the best-F1 threshold, the numbers in the log, or the dataset build.
 - **Effect:** none until someone edits the code. Then the only sign of a mistake may be slightly different scores.
-- **Possible fix:** test `train_model.py` once `main` is split into functions: the skip line catches enough fixes, and a repo is never in both the training and the test part. If the `calls` or `ast` words are ever used, compare them without their order: `K:` and `S:` tokens can come out in a different order on every run.
+- **Possible fix:** before editing a part without tests, add a test for it. If the `calls` or `ast` words are ever used, compare them without their order: `K:` and `S:` tokens can come out in a different order on every run.
 
 ### 17. The code that reads a commit exists twice (fixed 2027-01-01)
 - **Where:** `build_dataset_osv.py`, `record`, and `commit_filter.py`, `read_code_files`

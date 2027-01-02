@@ -108,7 +108,7 @@ The other flags (`--threads`, `--depth`, `--max-pos-per-repo`, `--max-repos`, `-
 Flags available only when running `python cli.py build` directly (the pipeline does not pass them): `--workdir`, `--neg-per-pos` (default 2), `--offset N` (skip the first N repos, e.g. for a separate hold-out set), `--dry-run`, `--skip` (repos to leave out, by default the very large `tensorflow/tensorflow` and `pytorch/pytorch`), `--seed`, `--any-ecosystem`.
 
 ## Running the tests
-The tests are for `features.py`, where a mistake doesn't stop the training but gives a worse model. In the container's shell, from `research/code/`:
+The tests are for `features.py` and `train_model.py`, where a mistake doesn't stop the training but gives a worse model or wrong results in the log. In the container's shell, from `research/code/`:
 ```
 # once, and again after the container is recreated
 pip install -r requirements-dev.txt
