@@ -43,16 +43,14 @@ SKIP_LINE_RECALL = 0.86
 class TrainSettings:
     """The options of the train command. cli.py creates it directly from the command line, so every field has the
     name of an option there. The properties give the full paths."""
-    # folder for everything that has no path of its own
+    # folder for the model and the log, and for the dataset and the features if they have no path of their own
     workdir: str
     # the dataset file, None = in the work folder
     data: str | None = None
     # file with the features of the dataset, None = in the work folder. Calculated only if it doesn't exist
     cache: str | None = None
-    # file for the trained model, None = in the work folder
-    out: str | None = None
-    # file for a copy of the printed output: None = don't write it, "" = in the work folder
-    log: str | None = None
+    # also write the printed output to train_osv.log
+    log: bool = False
     # the assumed share of security fixes among real commits
     prior: float = 0.02
     # which groups of words the model learns from, e.g. ("base", "path")
@@ -68,11 +66,11 @@ class TrainSettings:
 
     @property
     def model_path(self) -> str:
-        return self.out or os.path.join(self.workdir, "model_osv.joblib")
+        return os.path.join(self.workdir, "model_osv.joblib")
 
     @property
-    def log_path(self) -> str | None:
-        return os.path.join(self.workdir, "train_osv.log") if self.log == "" else self.log
+    def log_path(self) -> str:
+        return os.path.join(self.workdir, "train_osv.log")
 
 
 def _work(line):

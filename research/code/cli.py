@@ -56,10 +56,7 @@ def family_names(text: str) -> tuple[str, ...]:
 def add_download_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--ecosystem", default=DownloadSettings.ecosystem, help="OSV ecosystem name (default PyPI)")
     parser.add_argument("--workdir", default=DEFAULT_WORKDIR,
-                        help="folder for all inputs and outputs (default: research/osv_run)")
-    parser.add_argument("--out-dir", default=None,
-                        help="parent folder; records go to <out-dir>/<ecosystem>/ (default: <workdir>/osv_data, "
-                             "so the records end up in <workdir>/osv_data/PyPI/)")
+                        help="the records go to <workdir>/osv_data/<ecosystem>/ (default: research/osv_run)")
     parser.add_argument("--url", default=None, help="override the download URL (mirror, or file:///... for tests)")
     parser.add_argument("--zip", dest="local_zip", default=None,
                         help="use this already-downloaded zip instead of downloading")
@@ -84,10 +81,10 @@ def add_dataset_options(parser: argparse.ArgumentParser) -> None:
 
 def add_build_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--workdir", default=DEFAULT_WORKDIR,
-                        help="folder for all inputs and outputs (default: research/osv_run)")
+                        help="folder for all outputs (default: research/osv_run)")
     parser.add_argument("--osv-dir", default=None,
-                        help="folder with OSV *.json records (default: <workdir>/osv_data/PyPI, from the download command)")
-    parser.add_argument("--out", default=None, help="the dataset (default: <workdir>/dataset_osv.jsonl)")
+                        help="folder with OSV *.json records (default: <workdir>/osv_data/PyPI, "
+                             "where the download command puts them)")
     add_dataset_options(parser)
     parser.add_argument("--offset", type=int, default=BuildSettings.offset,
                         help="skip the first N repos (e.g. for a disjoint hold-out set)")
@@ -98,30 +95,27 @@ def add_build_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--any-ecosystem", action="store_true",
                         help="do not require the record to be a PyPI package")
     parser.add_argument("--seed", type=int, default=BuildSettings.seed, help="seed of the repo shuffle")
-    parser.add_argument("--dump-fixes", nargs="?", const="", default=None, metavar="PATH",
-                        help="also write every fix commit found, as {repo: {sha: id}} json; without PATH: "
-                             "<workdir>/fixes_osv.json (overwritten on every run)")
-    parser.add_argument("--dry-run", action="store_true", help="print statistics and stop (no git, no dataset)")
-    parser.add_argument("--log", nargs="?", const="", default=None, metavar="PATH",
-                        help="also copy the printed output to a log file; without PATH: <out without .jsonl>.log "
+    parser.add_argument("--dump-fixes", action="store_true",
+                        help="also write every fix commit found to <workdir>/fixes_osv.json, as {repo: {sha: id}} "
                              "(overwritten on every run)")
+    parser.add_argument("--dry-run", action="store_true", help="print statistics and stop (no git, no dataset)")
+    parser.add_argument("--log", action="store_true",
+                        help="also copy the printed output to <workdir>/dataset_osv.log (overwritten on every run)")
 
 
 def add_train_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--workdir", default=DEFAULT_WORKDIR,
-                        help="folder for all inputs and outputs (default: research/osv_run)")
+                        help="folder for the model and the log (default: research/osv_run)")
     parser.add_argument("--data", default=None, help="the dataset (default: <workdir>/dataset_osv.jsonl)")
     parser.add_argument("--cache", default=None,
                         help="feature cache, reused without checking (default: <workdir>/features_osv.pkl)")
-    parser.add_argument("--out", default=None, help="the trained model (default: <workdir>/model_osv.joblib)")
     parser.add_argument("--prior", type=float, default=TrainSettings.prior,
                         help="assumed share of security commits in real traffic")
     parser.add_argument("--families", type=family_names, default=TrainSettings.families,
                         help="feature families to train on (base,calls,ast,ctx,path); default = the best measured: "
                              "base,path")
-    parser.add_argument("--log", nargs="?", const="", default=None, metavar="PATH",
-                        help="also copy the printed output to a log file; without PATH: <workdir>/train_osv.log "
-                             "(overwritten on every run)")
+    parser.add_argument("--log", action="store_true",
+                        help="also copy the printed output to <workdir>/train_osv.log (overwritten on every run)")
 
 
 def add_run_options(parser: argparse.ArgumentParser) -> None:

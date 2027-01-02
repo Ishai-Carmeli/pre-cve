@@ -4,7 +4,6 @@ and unpack it into plain JSON files, one file per vulnerability. The command is 
 
     python cli.py download                      # -> research/osv_run/osv_data/PyPI/*.json
     python cli.py download --workdir my_run     # -> my_run/osv_data/PyPI/*.json
-    python cli.py download --out-dir my_osv     # -> my_osv/PyPI/*.json
     python cli.py download --force              # download again (OSV is updated every day)
     python cli.py download --zip all.zip        # you already downloaded the zip by hand
 
@@ -31,13 +30,11 @@ URL = "https://osv-vulnerabilities.storage.googleapis.com/{eco}/all.zip"
 @dataclass(frozen=True)
 class DownloadSettings:
     """The options of the download command. cli.py creates it directly from the command line, so every field has the
-    name of an option there. The properties give the full paths."""
-    # folder for everything that has no path of its own
+    name of an option there."""
+    # the records go to osv_data/<ecosystem> in this folder
     workdir: str
     # name of the OSV database, e.g. "PyPI"
     ecosystem: str = "PyPI"
-    # parent folder of the records, None = in the work folder
-    out_dir: str | None = None
     # where to download from, None = the public OSV address
     url: str | None = None
     # a zip that is already on this computer, None = download it
@@ -49,7 +46,7 @@ class DownloadSettings:
 
     @property
     def osv_dir(self) -> str:
-        return self.out_dir or os.path.join(self.workdir, "osv_data")
+        return os.path.join(self.workdir, "osv_data")
 
     @property
     def records_dir(self) -> str:

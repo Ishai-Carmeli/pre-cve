@@ -25,7 +25,7 @@ How it works
      before the first fix (label 0, "ordinary" = unverified, as in the original pipeline). A known fix of the
      repo is never taken as an ordinary commit (with --strict, fixes known only through a web_ref link are
      not known). Append everything to the output.
-  Safe to stop (Ctrl-C) and run again: finished repos are remembered in <out>.done and skipped.
+  Safe to stop (Ctrl-C) and run again: finished repos are remembered in dataset_osv.jsonl.done and skipped.
 
 osv_records.py does 1 and 2, and commit_collector.py does 3 for one repo. This file runs them for all the repos
 and is the only one that writes the dataset. The command is in cli.py:
@@ -54,16 +54,14 @@ from osv_records import collect_fixes, count_evidence, evidence_rank, primary_id
 class BuildSettings:
     """The options of the build command. cli.py creates it directly from the command line, so every field has the
     name of an option there. The properties give the full paths."""
-    # folder for everything that has no path of its own
+    # folder for all the files that the build writes
     workdir: str
     # folder with the OSV records, None = in the work folder
     osv_dir: str | None = None
-    # the dataset file, None = in the work folder
-    out: str | None = None
-    # file for the list of every fix commit found: None = don't write it, "" = in the work folder
-    dump_fixes: str | None = None
-    # file for a copy of the printed output: None = don't write it, "" = next to the dataset
-    log: str | None = None
+    # also write every fix commit found to fixes_osv.json
+    dump_fixes: bool = False
+    # also write the printed output to dataset_osv.log
+    log: bool = False
     # only print the statistics of the OSV records: no git, no dataset
     dry_run: bool = False
     # only trust GIT ranges and FIX links
@@ -91,15 +89,15 @@ class BuildSettings:
 
     @property
     def dataset_path(self) -> str:
-        return self.out or os.path.join(self.workdir, "dataset_osv.jsonl")
+        return os.path.join(self.workdir, "dataset_osv.jsonl")
 
     @property
-    def fixes_path(self) -> str | None:
-        return os.path.join(self.workdir, "fixes_osv.json") if self.dump_fixes == "" else self.dump_fixes
+    def fixes_path(self) -> str:
+        return os.path.join(self.workdir, "fixes_osv.json")
 
     @property
-    def log_path(self) -> str | None:
-        return os.path.splitext(self.dataset_path)[0] + ".log" if self.log == "" else self.log
+    def log_path(self) -> str:
+        return os.path.join(self.workdir, "dataset_osv.log")
 
 
 def save_repo(repo: str, rows: list[DatasetRow], dataset_path: str, done_path: str) -> None:
@@ -188,7 +186,7 @@ def build_dataset(settings: BuildSettings) -> None:
     if not fixes:
         raise RuntimeError("no fix commits found in the OSV records (check --osv-dir)")
     print_osv_statistics(osv_stats, malware, fixes, count_evidence(fixes))
-    if settings.fixes_path:
+    if settings.dump_fixes:
         main_ids = {repo: {sha: primary_id(info["ids"]) for sha, info in repo_fixes.items()}
                     for repo, repo_fixes in fixes.items()}
         with open(settings.fixes_path, "w") as fixes_file:

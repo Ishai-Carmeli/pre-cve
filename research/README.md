@@ -100,7 +100,13 @@ python cli.py weights
 ```
 Step 1 must run first: step 2 reads the records it downloads.
 
-`--log` (steps 2 and 3) and `--dump-fixes` (step 2) are off unless you give them; `run` always writes these files. Without a path they write `dataset_osv.log`, `train_osv.log` and `fixes_osv.json` in the work folder; `--log my.log` / `--dump-fixes my.json` choose another file (a relative path is relative to the folder you run from, not the work folder).
+`--log` (steps 2 and 3) and `--dump-fixes` (step 2) are off unless you give them; `run` always writes these files. They write `dataset_osv.log`, `train_osv.log` and `fixes_osv.json` in the work folder.
+
+Outputs always go to `--workdir`, with the same file names. Inputs can come from another folder: `--osv-dir` in step 2, and `--data` and `--cache` in step 3. For example, this trains on the existing dataset and features, and writes the model and the log to a new folder:
+```
+python cli.py train --workdir ../experiment_a --data ../osv_run/dataset_osv.jsonl --cache ../osv_run/features_osv.pkl --log
+```
+If the `--cache` file doesn't exist, the features are calculated and written there.
 
 The other flags (`--threads`, `--depth`, `--max-pos-per-repo`, `--max-repos`, `--strict`) are added to step 2 exactly as in `run`.
 
@@ -108,7 +114,7 @@ The other flags (`--threads`, `--depth`, `--max-pos-per-repo`, `--max-repos`, `-
 - You rebuilt the dataset. `python cli.py run` does this for you.
 - You changed `features.py` or `security_rules.py`. `python cli.py run` does **not** notice this.
 
-Flags that only `python cli.py build` has (`run` uses their defaults): `--workdir`, `--neg-per-pos` (default 2), `--offset N` (skip the first N repos, e.g. for a separate hold-out set), `--dry-run`, `--skip` (repos to leave out, by default the very large `tensorflow/tensorflow` and `pytorch/pytorch`), `--seed`, `--any-ecosystem`.
+Flags that only `python cli.py build` has (`run` uses their defaults): `--osv-dir`, `--neg-per-pos` (default 2), `--offset N` (skip the first N repos, e.g. for a separate hold-out set), `--dry-run`, `--skip` (repos to leave out, by default the very large `tensorflow/tensorflow` and `pytorch/pytorch`), `--seed`, `--any-ecosystem`.
 
 ## Running the tests
 The tests are for `features.py` and `train_model.py`, where a mistake doesn't stop the training but gives a worse model or wrong results in the log. In the container's shell, from `research/code/`:

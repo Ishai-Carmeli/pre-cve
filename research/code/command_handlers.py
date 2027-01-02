@@ -29,9 +29,8 @@ def handle_download(settings: DownloadSettings) -> None:
 
 def handle_build(settings: BuildSettings) -> None:
     """Build the dataset, and print the command that trains on it."""
-    data_dir = os.path.dirname(os.path.abspath(settings.dataset_path))
-    os.makedirs(data_dir, exist_ok=True)
-    if settings.log_path:
+    os.makedirs(settings.workdir, exist_ok=True)
+    if settings.log:
         start_logging(settings.log_path)
     try:
         build_dataset(settings)
@@ -41,16 +40,14 @@ def handle_build(settings: BuildSettings) -> None:
         print("\ninterrupted - finished repos are saved; run the same command again to continue", flush=True)
         sys.exit(130)
     if not settings.dry_run:
-        print(f"next: python cli.py train --data {settings.dataset_path} "
-              f"--cache {os.path.join(data_dir, 'features_osv.pkl')} "
-              f"--out {os.path.join(data_dir, 'model_osv.joblib')}")
+        print(f"next: python cli.py train --workdir {settings.workdir}")
 
 
 def handle_train(settings: TrainSettings) -> None:
     """Train the model on a dataset that build made."""
     # created first: otherwise a missing folder is noticed only after calculating the features, which takes minutes
     os.makedirs(settings.workdir, exist_ok=True)
-    if settings.log_path:
+    if settings.log:
         start_logging(settings.log_path)
     try:
         train_model(settings)
@@ -91,9 +88,8 @@ def handle_run(settings: RunSettings) -> None:
     print("\n=== step 2: build ===", flush=True)
     build_settings = BuildSettings(
         workdir,
-        # "" = write them, with the default names
-        dump_fixes="",
-        log="",
+        dump_fixes=True,
+        log=True,
         strict=settings.strict,
         max_repos=settings.max_repos,
         max_fixes_per_repo=settings.max_fixes_per_repo,
@@ -110,7 +106,7 @@ def handle_run(settings: RunSettings) -> None:
         sys.exit("no dataset was produced - nothing to train on")
 
     print("\n=== step 3: train ===", flush=True)
-    train_settings = TrainSettings(workdir, log="")
+    train_settings = TrainSettings(workdir, log=True)
     # training uses an existing feature cache without checking it, so delete it if the dataset is newer
     cache_path = train_settings.cache_path
     if os.path.exists(cache_path) and os.path.getmtime(cache_path) < os.path.getmtime(dataset_path):
