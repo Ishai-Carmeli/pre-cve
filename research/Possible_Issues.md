@@ -17,7 +17,7 @@ Sorted by when each issue starts to matter:
 | Now | 16 | one test for `commit_features` protects every later change |
 | Before changing `features.py` | 7, 8 | we could train on old or empty features without noticing |
 | Before comparing settings (`C`, `min_df`, ...) | 11, 18, 26 | so we can trust the scores, and know which settings gave them |
-| Before building the dataset again | 12, 20 | both can add fixes to it |
+| Before building the dataset again | 12, 20, 53 | all three can add fixes to it |
 | Before the website uses the filter | 48, 49, 50, 51 | so it doesn't lose fixes without anyone noticing |
 
 ## High
@@ -159,6 +159,12 @@ Sorted by when each issue starts to matter:
 - **Problem:** the model is a first filter: commits below the `skip` threshold are skipped, and the rest are forwarded to a stronger model. The log prints the threshold itself, but not how many commits are forwarded or how many fixes are lost.
 - **Effect:** we can't see whether `SKIP_LINE_RECALL = 0.86` is a good choice, or compare two models by what matters here: how many ordinary commits they forward at the same recall. Calculated by hand from the 0.300 row of the current log: of 1,000 real commits with 20 fixes, about 429 are forwarded (17 fixes and 412 ordinary) and about 3 fixes are lost. What 90% or 95% recall would cost is unknown. It doesn't change the data or the features; it is High because we need it to choose the skip line.
 - **Possible fix:** keep the current table, which shows how strong the model is, and add a second one below it. One row for each recall target (80%, 86%, 90%, 95%), per 1,000 real commits at `--prior`, with the columns: recall, threshold, forwarded, fixes forwarded, ordinary forwarded, fixes lost. Mark the row of the skip line.
+
+### 53. A fix whose download fails is lost for good
+- **Where:** [commit_collector.py:92](code/commit_collector.py#L92), `collect_commits`, and [git_service.py:84](code/git_service.py#L84), `fetch_commit`
+- **Problem:** if a download fails or takes more than 5 minutes, the fix is only counted in `fix_fetch_failed`. The log doesn't say which fix it was or why it failed. The repo is still marked as finished in the `.done` file, so running the build again doesn't try it again. A download that runs out of time isn't repeated, because only network errors are.
+- **Effect:** in the full build of 2027-01-01, 24 fixes couldn't be fetched. `aws/aws-cdk` got no rows, although December's build had 3, and its only fix downloaded normally afterwards (127 seconds for that repo alone). We don't know how many of the other 23 are also temporary.
+- **Possible fix:** print the repo, the sha and the reason for every failed download. Then try temporary failures once more at the end of the build.
 
 ## Low
 

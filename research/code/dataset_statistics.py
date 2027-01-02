@@ -98,7 +98,7 @@ def print_dataset_check(dataset_path: str, fixes: Fixes) -> None:
             row_evidence = row.get("evidence", [])
             # a row without evidence counts as the weakest one
             strongest = next((evidence for evidence in EVIDENCE_ORDER if evidence in row_evidence), EVIDENCE_ORDER[-1])
-            evidence_counts[strongest] += 1
+            evidence_counts[strongest] += 1 # type: ignore
 
     fixes_of_any_repo = {sha for repo_fixes in fixes.values() for sha in repo_fixes}
     with_both_labels = 0
