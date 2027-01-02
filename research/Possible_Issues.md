@@ -154,11 +154,11 @@ Sorted by when each issue starts to matter:
 - **Effect:** 84 fixes (3.3%) and only 1 ordinary commit add a line with a `GHSA-` or `CVE-` id. `A:ghsa` is in 58 commits, all of them fixes, with a weight of +1.44. `A:cve` is in 41 commits, 38 of them fixes, with a weight of +1.42. Each of these words adds only about 0.1 to a commit's sum, so the effect on the scores is probably small, and we haven't measured it. A silent fix won't have these words.
 - **Possible fix:** remove advisory ids and the words `cve` and `ghsa` from the text, and compare the scores.
 
-### 46. The log doesn't show what the skip line costs
+### 46. The log doesn't show what the skip line costs (fixed 2027-01-02)
 - **Where:** [train_model.py:205](code/train_model.py#L205), `print_threshold_table`
 - **Problem:** the model is a first filter: commits below the `skip` threshold are skipped, and the rest are forwarded to a stronger model. The log prints the threshold itself, but not how many commits are forwarded or how many fixes are lost.
 - **Effect:** we can't see whether `SKIP_LINE_RECALL = 0.86` is a good choice, or compare two models by what matters here: how many ordinary commits they forward at the same recall. Calculated by hand from the 0.300 row of the current log: of 1,000 real commits with 20 fixes, about 429 are forwarded (17 fixes and 412 ordinary) and about 3 fixes are lost. What 90% or 95% recall would cost is unknown. It doesn't change the data or the features; it is High because we need it to choose the skip line.
-- **Possible fix:** keep the current table, which shows how strong the model is, and add a second one below it. One row for each recall target (80%, 86%, 90%, 95%), per 1,000 real commits at `--prior`, with the columns: recall, threshold, forwarded, fixes forwarded, ordinary forwarded, fixes lost. Mark the row of the skip line.
+- **Fix:** training now prints a second table (`print_skip_line_table`) with what 80%, 86%, 90% and 95% recall cost per 1,000 real commits, and marks the row of the skip line. On the current dataset, 86% forwards 418 commits and loses 2.8 of 20 fixes, and 90% forwards 499 and loses 2.0.
 
 ### 53. A fix whose download fails is lost for good
 - **Where:** [commit_collector.py:92](code/commit_collector.py#L92), `collect_commits`, and [git_service.py:86](code/git_service.py#L86), `fetch_commit`
@@ -235,7 +235,7 @@ Sorted by when each issue starts to matter:
 - **Possible fix:** run the real tool on the same commits, without the commit message (the model doesn't see it either), or say in the README that the baseline is simplified.
 
 ### 26. The same commits are used to choose settings and to report scores
-- **Where:** [model_service.py:17](code/model_service.py#L17), `W_LR`, and [train_model.py:246](code/train_model.py#L246), `thresholds`
+- **Where:** [model_service.py:17](code/model_service.py#L17), `W_LR`, and [train_model.py:265](code/train_model.py#L265), `thresholds`
 - **Problem:** no commits are kept aside for a final check. If we try many values of `C` or `min_df` and keep the best one, its score will look a little better than the model really is, because we picked it for doing well on these commits.
 - **Effect:** probably small today, because only the blend, the token families and the thresholds were chosen this way.
 - **Possible fix:** keep some repos aside until the final check. `python cli.py build --offset` was made for this.
@@ -281,7 +281,7 @@ Sorted by when each issue starts to matter:
 - **Where and problem:**
   - [features.py:43](code/features.py#L43): `LEGACY_FAMILIES` sounds old, but it is what we train on by default.
   - [features.py:198](code/features.py#L198): each version of a Python file is parsed 5 times. It makes the features slower to build, but doesn't change them.
-  - [train_model.py:235](code/train_model.py#L235): all warnings are hidden during training, so we won't see it if training has a problem. The current text model did finish normally (6 steps of the 3,000 allowed).
+  - [train_model.py:254](code/train_model.py#L254): all warnings are hidden during training, so we won't see it if training has a problem. The current text model did finish normally (6 steps of the 3,000 allowed).
   - Fixed 2027-01-02: a relative path in `--zip` worked only when you ran `run_osv_pipeline.py` from `research/code/`. `python cli.py run`, which replaced it, takes one from any folder.
 - **Effect:** none on the results.
 - **Possible fix:** clean each one when we work on that file.
@@ -311,7 +311,7 @@ Sorted by when each issue starts to matter:
 - **Possible fix:** convert at the boundary with `csr_matrix(...)` and pass `iter(struct)` to `transform`, so that no ignore is needed. Or add a local stub file that corrects the three signatures.
 
 ### 47. The strongest words are ranked by weight only
-- **Where:** [train_model.py:223](code/train_model.py#L223), the two word lists of `print_top_words`, and [print_weights.py](code/print_weights.py)
+- **Where:** [train_model.py:242](code/train_model.py#L242), the two word lists of `print_top_words`, and [print_weights.py](code/print_weights.py)
 - **Problem:** a column adds `weight * value` to a commit's score, but the lists sort by the weight alone. Rare words have a higher `idf`, so a higher value, and `struct` columns are on a different scale from words. So a large weight can have a small effect, and the other way around.
 - **Effect:** none on the results, but the order of the lists can mislead. In the `yaml.load` example of `feature_types.py`, `rule_total` has a weight of +3.44 and adds 1.28, while `rule:unsafe-yaml-load` has a weight of +1.65 and adds 1.65. `A:~redirect` (+3.07) and `A:~get` (-2.88) have weights of almost the same size, but with the same number of repeats in the same commit, `A:~redirect` pushes about 2.3 times harder. The lists are still good for the direction of a word, and for spotting strange words such as `P:fickle.py`.
 - **Possible fix:** for each column, print the average `weight * value` in the commits that contain it, and the number of those commits. That also allows comparing words with `struct`, which the lists in the log leave out.

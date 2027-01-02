@@ -220,6 +220,25 @@ def print_threshold_table(true_labels: np.ndarray, scores: np.ndarray, f1_thresh
               f"                {precision_in_real_life:>8.0%}")
 
 
+def print_skip_line_table(true_labels: np.ndarray, scores: np.ndarray, security_prior: float) -> None:
+    """What each possible skip line costs, per 1,000 real commits: how many go to the stronger model, and how many
+    fixes are lost."""
+    real_fixes = 1000 * security_prior
+    real_ordinary = 1000 - real_fixes
+    print(f"\nskip line, per 1,000 real commits if {security_prior:.1%} are security:")
+    print("recall   threshold   forwarded   fixes forwarded   ordinary forwarded   fixes lost")
+    for target_recall in sorted({0.80, SKIP_LINE_RECALL, 0.90, 0.95}):
+        threshold = choose_skip_threshold(true_labels, scores, target_recall)
+        forwarded = scores >= threshold
+        recall = forwarded[true_labels == 1].mean()
+        fixes_forwarded = real_fixes * recall
+        ordinary_forwarded = real_ordinary * forwarded[true_labels == 0].mean()
+        mark = "   <- skip line" if target_recall == SKIP_LINE_RECALL else ""
+        print(f"{recall:>6.0%}   {threshold:>9.3f}   {fixes_forwarded + ordinary_forwarded:>9.0f}"
+              f"   {fixes_forwarded:>15.1f}   {ordinary_forwarded:>18.0f}"
+              f"   {real_fixes - fixes_forwarded:>10.1f}{mark}")
+
+
 def print_top_words(models: FittedModels) -> None:
     """The words with the strongest weights in the text model, to see if they make sense."""
     words = np.array(models["tf"].get_feature_names_out())
@@ -249,6 +268,7 @@ def train_model(settings: TrainSettings) -> None:
     }
     print("\nthresholds (from out-of-fold):", thresholds)
     print_threshold_table(labels, scores["blended"], thresholds["binary"], settings.prior)
+    print_skip_line_table(labels, scores["blended"], settings.prior)
 
     models = fit_models(features["text"], features["struct"], labels)
     saved_model: SavedModel = {
